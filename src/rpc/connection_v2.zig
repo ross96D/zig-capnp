@@ -140,7 +140,7 @@ pub const ConnectionV2 = struct {
         return question.id;
     }
 
-    // pub fn beginCall() void {}
+    // pub fn beginCall(self: *ConnectionV2, interface_id: u64, method_id: u16) *Question {}
 
     // pub fn makePromisedCall(
     //     self: *ConnectionV2,
@@ -492,11 +492,16 @@ pub const ImportedCapability = struct {
 };
 
 pub const Question = struct {
-    id: u32,
+    id: QuestionId,
     context: ?*anyopaque,
     on_return: *const fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
+};
 
-    // fn makeCall() void {}
+pub const PendingQuestion = struct {
+    id: QuestionId,
+    builder: capnp.GrowableMessage,
+    call: rpc.Call.Builder,
+    node: std.DoublyLinkedList.Node,
 };
 
 const _empty_byte_slice: [0]u8 = .{};
