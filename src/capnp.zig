@@ -4,14 +4,21 @@ const Allocator = std.mem.Allocator;
 
 pub const packing = @import("packed.zig");
 
-pub const Ptr = union(enum) {
-    pub const Struct = packed struct(u64) {
+pub const Ptr = extern union {
+    pub const Tag = enum(u2) {
+        @"struct" = 0,
+        list = 1,
+        inter_segment = 2,
+        capability = 3,
+    };
+
+    pub const StructD = packed struct(u64) {
         type: u2 = 0,
         offset_words: i30,
         data_words: u16,
         ptr_words: u16,
     };
-    pub const List = packed struct(u64) {
+    pub const ListD = packed struct(u64) {
         type: u2 = 1,
         offset_words: i30,
         element_size: u3,
@@ -32,48 +39,23 @@ pub const Ptr = union(enum) {
         type: u2,
         _: u62,
     };
-    null: void,
-    struct_: Ptr.Struct,
-    list: Ptr.List,
-    inter_segment: Ptr.InterSegment,
-    capability: Ptr.Capability,
+    @"struct": StructD,
+    list: ListD,
+    inter_segment: InterSegment,
+    capability: Capability,
+
+    bits: u64,
 
     pub fn of_u64(ptr: u64) Ptr {
-        if (ptr == 0) {
-            return Ptr.null;
-        }
-        return switch (@as(Ptr.Type, @bitCast(ptr)).type) {
-            0 => Ptr{ .struct_ = @bitCast(ptr) },
-            1 => Ptr{ .list = @bitCast(ptr) },
-            2 => Ptr{ .inter_segment = @bitCast(ptr) },
-            3 => Ptr{ .capability = @bitCast(ptr) },
-        };
+        return .{ .bits = ptr };
     }
 
     pub fn to_u64(ptr: Ptr) u64 {
-        var ptr_ = ptr;
+        return ptr.bits;
+    }
 
-        switch (ptr_) {
-            .struct_ => |*struct_| {
-                struct_.type = 0;
-                return @bitCast(struct_.*);
-            },
-            .list => |*list| {
-                list.type = 1;
-                return @bitCast(list.*);
-            },
-            .inter_segment => |*inter_segment| {
-                inter_segment.type = 2;
-                return @bitCast(inter_segment.*);
-            },
-            .capability => |*capability| {
-                capability.type = 3;
-                return @bitCast(capability.*);
-            },
-            .null => {
-                return 0;
-            },
-        }
+    pub fn tag(self: Ptr) Tag {
+        return @fromBackingInt(@intCast(@as(Type, @bitCast(self.bits)).type));
     }
 };
 
@@ -183,9 +165,11 @@ pub const ReadContext = struct {
             var content_segment: u32 = 0;
             var content_word_offset: u32 = 0;
 
-            switch (raw) {
-                .null, .capability => return raw,
-                .inter_segment => |far| {
+            switch (raw.tag()) {
+                .capability => return raw,
+                .inter_segment => {
+                    const far = raw.inter_segment;
+
                     if (far.segment >= self.segments.len) return Error.InvalidPointer;
 
                     const pad_words: u64 = if (far.double) 2 else 1;
@@ -201,8 +185,9 @@ pub const ReadContext = struct {
 
                     // Double-far: word 0 points at the content, word 1 is a tag.
                     const far_content = Ptr.of_u64(try self.readWordAt(far.segment, far.offset));
-                    switch (far_content) {
-                        .inter_segment => |target| {
+                    switch (far_content.tag()) {
+                        .inter_segment => {
+                            const target = raw.inter_segment;
                             if (target.double) return Error.InvalidPointer;
                             if (target.segment >= self.segments.len) return Error.InvalidPointer;
                             content_segment = target.segment;
@@ -213,25 +198,28 @@ pub const ReadContext = struct {
 
                     tag = Ptr.of_u64(try self.readWordAt(far.segment, @as(u32, far.offset) + 1));
                 },
-                .struct_ => |s| {
+                .@"struct" => {
+                    const strct = raw.@"struct";
                     content_segment = self.segment;
-                    const tmp = @as(i32, self.offset_words) + 1 + @as(i32, s.offset_words);
+                    const tmp = @as(i32, self.offset_words) + 1 + @as(i32, strct.offset_words);
                     if (tmp < 0) return Error.InvalidPointer;
                     content_word_offset = @intCast(tmp);
                     tag = raw;
                 },
-                .list => |l| {
+                .list => {
+                    const ls = raw.list;
                     content_segment = self.segment;
-                    const tmp = @as(i32, self.offset_words) + 1 + @as(i32, l.offset_words);
+                    const tmp = @as(i32, self.offset_words) + 1 + @as(i32, ls.offset_words);
                     if (tmp < 0) return Error.InvalidPointer;
                     content_word_offset = @intCast(tmp);
                     tag = raw;
                 },
             }
 
-            switch (tag) {
-                .struct_ => |s| {
-                    const words = @as(u32, s.data_words) + s.ptr_words;
+            switch (tag.tag()) {
+                .@"struct" => {
+                    const strct = tag.@"struct";
+                    const words = @as(u32, strct.data_words) + strct.ptr_words;
                     const word = try self.checkObject(content_segment, content_word_offset, words);
 
                     // self.depth_counter.increment(1) catch return Error.DepthLimitExceeded;
@@ -241,22 +229,23 @@ pub const ReadContext = struct {
                     self.offset_words = word;
 
                     return Ptr{
-                        .struct_ = .{
+                        .@"struct" = .{
                             .offset_words = 0,
-                            .data_words = s.data_words,
-                            .ptr_words = s.ptr_words,
+                            .data_words = strct.data_words,
+                            .ptr_words = strct.ptr_words,
                         },
                     };
                 },
-                .list => |l| {
-                    const words: u32 = switch (l.element_size) {
+                .list => {
+                    const ls = tag.list;
+                    const words: u32 = switch (ls.element_size) {
                         0 => 0,
-                        1 => (std.math.add(u32, l.elements_or_words, 63) catch unreachable) / 64,
-                        2 => (std.math.add(u32, l.elements_or_words, 7) catch unreachable) / 8,
-                        3 => (std.math.add(u32, l.elements_or_words, 3) catch unreachable) / 4,
-                        4 => (std.math.add(u32, l.elements_or_words, 1) catch unreachable) / 2,
-                        5, 6 => l.elements_or_words,
-                        7 => std.math.add(u32, 1, l.elements_or_words) catch unreachable,
+                        1 => (std.math.add(u32, ls.elements_or_words, 63) catch unreachable) / 64,
+                        2 => (std.math.add(u32, ls.elements_or_words, 7) catch unreachable) / 8,
+                        3 => (std.math.add(u32, ls.elements_or_words, 3) catch unreachable) / 4,
+                        4 => (std.math.add(u32, ls.elements_or_words, 1) catch unreachable) / 2,
+                        5, 6 => ls.elements_or_words,
+                        7 => std.math.add(u32, 1, ls.elements_or_words) catch unreachable,
                     };
                     const word = try self.checkObject(content_segment, content_word_offset, words);
 
@@ -273,8 +262,8 @@ pub const ReadContext = struct {
 
                     return Ptr{ .list = .{
                         .offset_words = 0,
-                        .element_size = l.element_size,
-                        .elements_or_words = l.elements_or_words,
+                        .element_size = ls.element_size,
+                        .elements_or_words = ls.elements_or_words,
                     } };
                 },
                 else => return Error.InvalidPointer,
@@ -341,17 +330,16 @@ pub const AnyPointerReader = struct {
     }
 
     pub fn fromNull(context: ReadContext) AnyPointerReader {
-        return .{ .context = context, .ptr = .null };
+        return .{ .context = context, .ptr = Ptr.of_u64(0) };
     }
 
     pub fn asStruct(self: AnyPointerReader, comptime T: type, comptime trait: ReaderTrait(T)) Error!T {
-        return switch (self.ptr) {
-            .struct_ => |s| trait.reader(.{
+        return switch (self.ptr.tag()) {
+            .@"struct" => trait.reader(.{
                 .context = self.context,
-                .data_words = s.data_words,
-                .ptr_words = s.ptr_words,
+                .data_words = self.ptr.@"struct".data_words,
+                .ptr_words = self.ptr.@"struct".ptr_words,
             }),
-            .null => trait.reader(StructReader.fromNull(self.context)),
             else => Error.TypeMismatch,
         };
     }
@@ -359,7 +347,6 @@ pub const AnyPointerReader = struct {
     pub fn asList(self: AnyPointerReader, comptime T: type) Error!ListReader(T) {
         return switch (self.ptr) {
             .list => |list| ListReader(T).fromPtr(self.context, list),
-            .null => ListReader(T).fromNull(self.context),
             else => Error.TypeMismatch,
         };
     }
@@ -367,7 +354,6 @@ pub const AnyPointerReader = struct {
     pub fn asCompositeList(self: AnyPointerReader, comptime T: type, comptime trait: ReaderTrait(T)) Error!CompositeListReader(T, trait) {
         return switch (self.ptr) {
             .list => |list| CompositeListReader(T, trait).fromPtr(self.context, list),
-            .null => CompositeListReader(T, trait).empty,
             else => Error.TypeMismatch,
         };
     }
@@ -375,7 +361,6 @@ pub const AnyPointerReader = struct {
     pub fn asText(self: AnyPointerReader) Error![:0]const u8 {
         return switch (self.ptr) {
             .list => |list| (try ListReader(u8).fromPtr(self.context, list)).getString(),
-            .null => "",
             else => Error.TypeMismatch,
         };
     }
@@ -383,7 +368,6 @@ pub const AnyPointerReader = struct {
     pub fn asData(self: AnyPointerReader) Error![]const u8 {
         return switch (self.ptr) {
             .list => |list| (try ListReader(u8).fromPtr(self.context, list)).getData(),
-            .null => "",
             else => Error.TypeMismatch,
         };
     }
@@ -630,16 +614,12 @@ pub const StructReader = struct {
     pub fn fromReadContext(context: ReadContext) Error!StructReader {
         var _context = context;
 
-        return switch (try _context.readPtr()) {
-            .null => .{
+        const ptr = try _context.readPtr();
+        return switch (ptr.tag()) {
+            .@"struct" => .{
                 .context = _context,
-                .data_words = 0,
-                .ptr_words = 0,
-            },
-            .struct_ => |s| .{
-                .context = _context,
-                .data_words = s.data_words,
-                .ptr_words = s.ptr_words,
+                .data_words = ptr.@"struct".data_words,
+                .ptr_words = ptr.@"struct".ptr_words,
             },
             else => Error.TypeMismatch,
         };
@@ -987,14 +967,16 @@ pub fn ListReader(comptime T: type) type {
 
         pub fn fromReadContext(context: ReadContext) Error!Self {
             var _context = context;
-            switch (try _context.readPtr()) {
-                .null => return Self.fromNull(context),
-                .list => |list| return Self.fromPtr(_context, list),
+            const ptr = try _context.readPtr();
+            if (ptr.bits == 0) return Self.fromNull(_context);
+
+            switch (ptr.tag()) {
+                .list => return Self.fromPtr(_context, ptr.list),
                 else => return Error.TypeMismatch,
             }
         }
 
-        pub fn fromPtr(context: ReadContext, list: Ptr.List) Error!Self {
+        pub fn fromPtr(context: ReadContext, list: Ptr.ListD) Error!Self {
             if (list.element_size != listElementSize(T)) return Error.TypeMismatch;
 
             return Self{
@@ -1133,7 +1115,7 @@ pub fn CompositeListBuilder(
 
             // The tag word describes the elements and stores their count.
             var tag = object.content;
-            tag.writePtr(Ptr{ .struct_ = .{
+            tag.writePtr(Ptr{ .@"struct" = .{
                 .offset_words = @intCast(length),
                 .data_words = trait.data_words,
                 .ptr_words = trait.ptr_words,
@@ -1234,23 +1216,24 @@ pub fn CompositeListReader(
         pub fn fromReadContext(context: ReadContext) Error!Self {
             var _context = context;
 
-            switch (try _context.readPtr()) {
-                .null => return Self.empty,
-                .list => |list_ptr| return Self.fromPtr(_context, list_ptr),
+            const ptr = try _context.readPtr();
+            switch (ptr.tag()) {
+                .list => return Self.fromPtr(_context, ptr.list),
                 else => return Error.TypeMismatch,
             }
         }
 
-        pub fn fromPtr(context: ReadContext, list_ptr: Ptr.List) Error!Self {
+        pub fn fromPtr(context: ReadContext, list_ptr: Ptr.ListD) Error!Self {
             if (list_ptr.element_size != 7) return Error.TypeMismatch;
 
             var _context = context;
-            switch (try _context.readPtrN()) {
-                .struct_ => |struct_ptr| {
-                    if (struct_ptr.offset_words < 0) return Error.InvalidPointer;
+            const ptr = try _context.readPtrN();
+            switch (ptr.tag()) {
+                .@"struct" => {
+                    if (ptr.@"struct".offset_words < 0) return Error.InvalidPointer;
 
-                    const length: u29 = @intCast(struct_ptr.offset_words);
-                    const stride = @as(u64, struct_ptr.data_words) + struct_ptr.ptr_words;
+                    const length: u29 = @intCast(ptr.@"struct".offset_words);
+                    const stride = @as(u64, ptr.@"struct".data_words) + ptr.@"struct".ptr_words;
                     if (@as(u64, length) * stride > list_ptr.elements_or_words) {
                         return Error.OutOfBounds;
                     }
@@ -1268,8 +1251,8 @@ pub fn CompositeListReader(
                         .context = _context,
                         .elementSize = 7,
                         .length = length,
-                        .dataWords = struct_ptr.data_words,
-                        .ptrWords = struct_ptr.ptr_words,
+                        .dataWords = ptr.@"struct".data_words,
+                        .ptrWords = ptr.@"struct".ptr_words,
                     };
                 },
                 else => return Error.TypeMismatch,
@@ -1468,7 +1451,7 @@ pub const BuildContext = struct {
     pub fn allocStruct(self: *BuildContext, dataWords: u16, ptrWords: u16) BuildError!StructBuilder {
         if (dataWords == 0 and ptrWords == 0) {
             // Offset -1 distinguishes an empty struct from a null pointer.
-            self.writePtr(Ptr{ .struct_ = .{
+            self.writePtr(Ptr{ .@"struct" = .{
                 .offset_words = -1,
                 .data_words = 0,
                 .ptr_words = 0,
@@ -1480,7 +1463,7 @@ pub const BuildContext = struct {
         const object = try self.builder.allocObject(self.*, words);
 
         try writeObjectPointer(self, object, Ptr{
-            .struct_ = .{
+            .@"struct" = .{
                 .offset_words = 0,
                 .data_words = dataWords,
                 .ptr_words = ptrWords,
@@ -1513,9 +1496,9 @@ fn writeObjectPointer(pointer: *BuildContext, object: Object, payload: Ptr) Buil
         }
         const offset: i30 = @intCast(delta);
 
-        switch (p) {
-            .struct_ => |*s| s.offset_words = offset,
-            .list => |*l| l.offset_words = offset,
+        switch (p.tag()) {
+            .@"struct" => p.@"struct".offset_words = offset,
+            .list => p.list.offset_words = offset,
             else => unreachable,
         }
         pointer.writePtr(p);
@@ -1523,9 +1506,9 @@ fn writeObjectPointer(pointer: *BuildContext, object: Object, payload: Ptr) Buil
     }
 
     // The payload is immediately after the landing pad, so its offset is zero.
-    switch (p) {
-        .struct_ => |*s| s.offset_words = 0,
-        .list => |*l| l.offset_words = 0,
+    switch (p.tag()) {
+        .@"struct" => p.@"struct".offset_words = 0,
+        .list => p.list.offset_words = 0,
         else => unreachable,
     }
 
@@ -1825,12 +1808,12 @@ pub const MessageBuilder = struct {
         }
     }
 
-    fn copyListTo(self: *MessageBuilder, dest: *BuildContext, source: ReadContext, list: Ptr.List, allow_caps: bool) BuildError!void {
+    fn copyListTo(self: *MessageBuilder, dest: *BuildContext, source: ReadContext, list: Ptr.ListD, allow_caps: bool) BuildError!void {
         if (list.element_size == 7) {
             const tag_raw = source.readInt(u64, 0);
             const tag = Ptr.of_u64(tag_raw);
-            const struct_tag = switch (tag) {
-                .struct_ => |s| s,
+            const struct_tag = switch (tag.tag()) {
+                .@"struct" => tag.@"struct",
                 else => return Error.InvalidPointer,
             };
             const element_count: u32 = @intCast(struct_tag.offset_words);
@@ -1889,27 +1872,27 @@ pub const MessageBuilder = struct {
         source: AnyPointerReader,
         allow_caps: bool,
     ) BuildError!void {
-        switch (source.ptr) {
-            .null => dest.writePtr(.null),
+        const ptr = source.ptr;
+        switch (ptr.tag()) {
             .capability => {
                 if (!allow_caps) return Error.TypeMismatch;
-                dest.writePtr(source.ptr);
+                dest.writePtr(ptr);
             },
-            .struct_ => |struct_| {
-                const words = @as(u32, struct_.data_words) + struct_.ptr_words;
+            .@"struct" => {
+                const words = @as(u32, ptr.@"struct".data_words) + ptr.@"struct".ptr_words;
                 if (words == 0) {
                     _ = try dest.allocStruct(0, 0);
                     return;
                 }
                 const object = try self.allocObject(dest.*, words);
-                try writeObjectPointer(dest, object, Ptr{ .struct_ = .{
+                try writeObjectPointer(dest, object, Ptr{ .@"struct" = .{
                     .offset_words = 0,
-                    .data_words = struct_.data_words,
-                    .ptr_words = struct_.ptr_words,
+                    .data_words = ptr.@"struct".data_words,
+                    .ptr_words = ptr.@"struct".ptr_words,
                 } });
-                try self.copyStructBody(source.context, object.content, struct_.data_words, struct_.ptr_words, allow_caps);
+                try self.copyStructBody(source.context, object.content, ptr.@"struct".data_words, ptr.@"struct".ptr_words, allow_caps);
             },
-            .list => |list| try self.copyListTo(dest, source.context, list, allow_caps),
+            .list => try self.copyListTo(dest, source.context, ptr.list, allow_caps),
             .inter_segment => return Error.InvalidPointer,
         }
     }
@@ -2101,16 +2084,17 @@ test "GrowableMessage reset reuses the initial segment" {
     try std.testing.expectEqual(@as(usize, 0), builder.builder.segments[0].len);
 }
 
-test "Message.fromOwnedBytes takes ownership" {
+test "Message.fromViewBytes takes ownership" {
     var builder = try GrowableMessage.init(std.testing.allocator, 1024);
     defer builder.deinit();
 
     _ = try builder.alloc(0, 2);
     const size = builder.serializedSize();
     const bytes = try std.testing.allocator.alloc(u8, size);
+    defer std.testing.allocator.free(bytes);
     _ = try builder.writeToBuffer(bytes);
 
-    var message = try Message.fromOwnedBytes(bytes, std.testing.allocator);
+    var message = try Message.fromViewBytes(bytes, std.testing.allocator);
     defer message.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(usize, 1), message.segments.len);
@@ -2118,15 +2102,20 @@ test "Message.fromOwnedBytes takes ownership" {
 }
 
 test "capnp struct sizes" {
-    try std.testing.expectEqual(16, @sizeOf(Ptr));
-    try std.testing.expectEqual(56, @sizeOf(AnyPointerReader));
+    try std.testing.expectEqual(8, @sizeOf(Ptr));
+    try std.testing.expectEqual(32, @sizeOf(AnyPointerReader));
     try std.testing.expectEqual(24, @sizeOf(AnyPointerBuilder));
-    try std.testing.expectEqual(48, @sizeOf(StructReader));
-    try std.testing.expectEqual(64, @sizeOf(ListBuilder(i32)));
-    try std.testing.expectEqual(48, @sizeOf(ListReader(i32)));
+    try std.testing.expectEqual(32, @sizeOf(StructReader));
     try std.testing.expectEqual(32, @sizeOf(StructBuilder));
-    try std.testing.expectEqual(40, @sizeOf(ReadContext));
+    try std.testing.expectEqual(64, @sizeOf(ListBuilder(i32)));
+    try std.testing.expectEqual(32, @sizeOf(ListReader(i32)));
+    try std.testing.expectEqual(24, @sizeOf(ReadContext));
     try std.testing.expectEqual(24, @sizeOf(BuildContext));
+}
+
+const _Root = @This();
+test "compiles" {
+    std.testing.refAllDecls(_Root);
 }
 
 test {
