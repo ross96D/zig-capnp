@@ -258,7 +258,7 @@ pub const BuildContext = struct {
     }
 
     pub fn writeBool(self: *const BuildContext, offset: u32, shift: u3, value: bool) void {
-        const old = self.content.readInt(u8, offset);
+        const old = self.asReader().readInt(u8, offset);
 
         const mask: u8 = @as(u8, 1) << shift;
         const bit: u8 = @as(u8, @intFromBool(value)) << shift;
@@ -360,7 +360,7 @@ pub const BuildContext = struct {
     ) Error!T {
         var ctx = self.*;
         ctx.offset_words += offset_words;
-        const raw = ctx.asReader().readPtrN();
+        const raw = ctx.asReader().readPtrRaw();
         if (raw.bits == 0) {
             ctx = ctx.writePtr(trait.ptr);
             return trait.from_context(ctx);
@@ -385,11 +385,11 @@ pub const StructBuilder = struct {
     ptr_words: u16,
 
     pub fn fromContext(context: BuildContext) Error!StructBuilder {
-        const ctx = try context.readPtr();
-        const ptr = ctx.asReader().readPtrN();
+        const ptr = context.asReader().readPtrRaw();
         if (ptr.tag() != .@"struct") {
             return Error.TypeMismatch;
         }
+        const ctx = try context.readPtr();
         return .{
             .context = ctx,
             .data_words = ptr.@"struct".data_words,
@@ -426,6 +426,17 @@ pub fn ListBuilder(T: type) type {
         const Self = @This();
         const element_size: u3 = listElementSize(T);
 
+        const creator_trait = BuilderCreatorTrait(Self){
+            .from_context = fromContext,
+            .from_null = fromContext,
+            .reader_trait = ListReader(T).creator_trait,
+            .ptr = .{ .list = .{
+                .element_size = element_size,
+                .elements_or_words = 0,
+                .offset_words = 0,
+            } },
+        };
+
         ptr: BuildContext,
         content: BuildContext,
         length: u29,
@@ -435,7 +446,7 @@ pub fn ListBuilder(T: type) type {
         }
 
         pub fn init(self: *Self, length: u29) void {
-            if (self.ptr.asReader().readPtrN().bits != 0) @panic("TODO: already initialized");
+            if (self.ptr.asReader().readPtrRaw().bits != 0) @panic("TODO: already initialized");
 
             self.content = self.ptr.writePtr(.{ .list = .{
                 .element_size = element_size,
@@ -470,6 +481,17 @@ pub fn CompositeListBuilder(T: type, trait: BuilderCreatorTrait(T)) void {
     return struct {
         const Self = @This();
 
+        const creator_trait = BuilderCreatorTrait(Self){
+            .from_context = fromContext,
+            .from_null = fromContext,
+            .reader_trait = CompositeListReader(T, trait.reader_trait).creator_trait,
+            .ptr = .{ .list = .{
+                .element_size = 7,
+                .elements_or_words = 0,
+                .offset_words = 0,
+            } },
+        };
+
         ptr: BuildContext,
         content: BuildContext,
         length: u29,
@@ -479,7 +501,7 @@ pub fn CompositeListBuilder(T: type, trait: BuilderCreatorTrait(T)) void {
         }
 
         pub fn init(self: *Self, length: u29) void {
-            if (self.ptr.asReader().readPtrN().bits != 0) @panic("TODO: already initialized");
+            if (self.ptr.asReader().readPtrRaw().bits != 0) @panic("TODO: already initialized");
 
             const strct = trait.ptr.@"struct";
 
@@ -527,7 +549,7 @@ pub const AnyPointerBuilder = struct {
     }
 
     pub fn isNull(self: AnyPointerBuilder) bool {
-        return self.context.asReader().readPtrN().bits == 0;
+        return self.context.asReader().readPtrRaw().bits == 0;
     }
 
     pub fn @"struct"(self: AnyPointerBuilder, T: type, trait: BuilderCreatorTrait(T)) void {
@@ -568,7 +590,7 @@ pub const ReadContext = struct {
         return budget.charge(words);
     }
 
-    pub fn readPtrN(self: *const ReadContext) Ptr {
+    pub fn readPtrRaw(self: *const ReadContext) Ptr {
         return Ptr.of_u64(self.segments.wordAt(self.segment, self.offset_words));
     }
 
@@ -583,7 +605,7 @@ pub const ReadContext = struct {
             hops += 1;
             if (hops > 2) return Error.InvalidPointer;
 
-            const raw = self.readPtrN();
+            const raw = self.readPtrRaw();
 
             var tag: Ptr = undefined;
             var content_segment: u32 = 0;
@@ -687,11 +709,11 @@ pub const ReadContext = struct {
                     if (ls.element_size != 7) {
                         const size_in_words = std.math.divCeil(u32, size_in_bits * ls.elements_or_words, 64) catch @panic("TODO: OutOfBounds");
 
-                        if (self.segments.checkObject(content_segment, content_word_offset, size_in_words)) {
+                        if (!self.segments.checkObject(content_segment, content_word_offset, size_in_words)) {
                             return Error.OutOfBounds;
                         }
                     } else {
-                        if (self.segments.checkObject(content_segment, content_word_offset, ls.elements_or_words + 1)) {
+                        if (!self.segments.checkObject(content_segment, content_word_offset, ls.elements_or_words + 1)) {
                             return Error.OutOfBounds;
                         }
                     }
@@ -723,7 +745,7 @@ pub const ReadContext = struct {
 
     pub fn readInt(self: *const ReadContext, comptime T: type, sized_offset: u32) T {
         const size_in_bytes = @sizeOf(T);
-        const offset = sized_offset * size_in_bytes;
+        const offset = self.offset_words + sized_offset * size_in_bytes;
         const segment = self.segments.get(self.segment);
 
         std.debug.assert(segment.len > offset + size_in_bytes);
@@ -786,10 +808,12 @@ pub const StructReader = struct {
     ptr_words: u16,
 
     pub fn readIntField(self: *const StructReader, comptime T: type, sized_offset: u32) T {
-        return self.context.readInt(T, sized_offset, self.data_words);
+        if (@sizeOf(T) * sized_offset > self.data_words * 8) return 0;
+        return self.context.readInt(T, sized_offset);
     }
 
     pub fn readBoolField(self: *const StructReader, offset: u32, shift: u8) bool {
+        if (offset > self.data_words) return false;
         return self.context.readBool(offset, shift);
     }
 
@@ -837,8 +861,8 @@ pub const AnyPointerReader = struct {
 
     context: ReadContext,
 
-    pub fn fromReadContext(context: *const ReadContext) Error!AnyPointerReader {
-        return .{ .context = context.* };
+    pub fn fromReadContext(context: ReadContext) Error!AnyPointerReader {
+        return .{ .context = context };
     }
 
     pub fn asStruct(self: *const AnyPointerReader, T: type, trait: ReaderCreatorTrait(T)) Error!T {
@@ -864,12 +888,7 @@ pub const AnyPointerReader = struct {
         T: type,
         trait: ReaderCreatorTrait(T),
     ) Error!CompositeListReader(T, trait) {
-        const resolved = try self.context.readPtr();
-
-        return switch (resolved.ptr.tag()) {
-            .list => CompositeListReader(T, trait).fromPtr(resolved.context, resolved.ptr.list),
-            else => Error.TypeMismatch,
-        };
+        return CompositeListReader(T, trait).fromContext(self.context);
     }
 
     pub fn asText(self: *const AnyPointerReader) Error![:0]const u8 {
@@ -897,7 +916,7 @@ pub const AnyPointerReader = struct {
     }
 
     pub fn asCapability(self: *const AnyPointerReader) u32 {
-        const resolved = try self.context.readPtr();
+        const resolved = self.context.readPtrRaw();
         return switch (resolved.ptr.tag()) {
             .capability => resolved.ptr.capability.index,
             else => Error.TypeMismatch,
@@ -912,8 +931,6 @@ pub fn ListReader(comptime T: type) type {
         const creator_trait = ReaderCreatorTrait(Self){
             .from_context = Self.fromReadContext,
             .from_null = Self.fromNull,
-            .data_words = 0,
-            .ptr_words = 0,
         };
 
         context: ReadContext,
@@ -921,7 +938,7 @@ pub fn ListReader(comptime T: type) type {
         length: u29,
 
         pub fn fromNull(context: ReadContext) Self {
-            return .{ .context = context, .elementSize = 0, .length = 0 };
+            return .{ .context = context, .element_size = 0, .length = 0 };
         }
 
         pub fn fromReadContext(context: *const ReadContext) Error!Self {
@@ -971,6 +988,10 @@ pub fn ListReader(comptime T: type) type {
 pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
     return struct {
         const Self = @This();
+        const creator_trait = ReaderCreatorTrait(Self){
+            .from_context = fromContext,
+            .from_null = fromNull,
+        };
 
         context: ReadContext,
         length: u29,
@@ -978,10 +999,16 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
         data_words: u16,
         ptr_words: u16,
 
+        pub fn fromNull(context: ReadContext) Self {
+            return .{ .context = context, .length = 0, .data_words = 0, .ptr_words = 0 };
+        }
+
         pub fn fromContext(context: ReadContext) Error!Self {
+            if (context.readPtrRaw().tag() != .list) return Error.TypeMismatch;
+
             var resolved = try context.readPtr();
 
-            const tag_ptr = resolved.context.readPtrN();
+            const tag_ptr = resolved.context.readPtrRaw();
             if (tag_ptr.tag() != .@"struct") return Error.InvalidPointer;
 
             resolved.context.offset_words += 1;
