@@ -943,10 +943,15 @@ fn listGet(comptime T: type, context: ReadContext, ix: u32) T {
 fn listSet(comptime T: type, context: BuildContext, ix: u32, value: T) void {
     if (T == bool) {
         const bucket = ix / 8;
-        const shift: u3 = @intCast(ix % 8);
-        const mask: u8 = @as(u8, 1) << shift;
         const old = context.readInt(u8, bucket);
-        context.writeInt(u8, bucket, ~mask & old | if (value) mask else 0);
+        const shift: u3 = @intCast(ix % 8);
+
+        const mask: u8 = @as(u8, 1) << shift;
+        const bit: u8 = @as(u8, @intFromBool(value)) << shift;
+
+        const new = (old & ~mask) | bit;
+
+        context.writeInt(u8, bucket, new);
         return;
     }
     if (@typeInfo(T) == .@"enum") {
