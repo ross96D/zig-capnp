@@ -125,3 +125,87 @@ test "golden: CodeGeneratorRequest node table" {
         try std.testing.expect(was_seen);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Test schemas (the minimum surface used by generated code)
+// ---------------------------------------------------------------------------
+
+const OneWord = struct {
+    pub const Reader = struct {
+        reader: capnp.StructReader,
+
+        pub fn fromStructReader(reader: capnp.StructReader) Reader {
+            return .{ .reader = reader };
+        }
+
+        pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!Reader {
+            const resolved = try context.readPtr();
+            return switch (resolved.ptr.tag()) {
+                .@"struct" => .{ .reader = .{
+                    .context = resolved.context,
+                    .data_words = resolved.ptr.@"struct".data_words,
+                    .ptr_words = resolved.ptr.@"struct".ptr_words,
+                } },
+                else => capnp.Error.TypeMismatch,
+            };
+        }
+
+        pub fn fromNull(context: capnp.ReadContext) Reader {
+            return .{ .reader = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+
+        pub fn getValue(self: Reader) u64 {
+            return self.reader.readIntField(u64, 0);
+        }
+    };
+
+    pub const Builder = struct {
+        builder: capnp.StructBuilder,
+
+        pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+        }
+
+        pub fn fromStructBuilder(builder: capnp.StructBuilder) Builder {
+            return .{ .builder = builder };
+        }
+
+        pub fn fromNull(context: capnp.BuildContext) Builder {
+            return .{ .builder = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+
+        pub fn setValue(self: Builder, value: u64) void {
+            self.builder.writeIntField(u64, 0, value);
+        }
+    };
+
+    pub const reader_trait = capnp.ReaderCreatorTrait(Reader){
+        .from_context = Reader.fromReadContext,
+        .from_null = Reader.fromNull,
+        .from_struct_reader = Reader.fromStructReader,
+    };
+
+    pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
+        .from_null = Builder.fromNull,
+        .from_context = struct {
+            fn fromContext(context: capnp.BuildContext) Builder {
+                return Builder.fromBuildContext(context) catch unreachable;
+            }
+        }.fromContext,
+        .from_struct_builder = Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 1,
+            .ptr_words = 0,
+        } },
+        .reader_trait = reader_trait,
+    };
+};
