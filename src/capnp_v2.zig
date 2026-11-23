@@ -99,11 +99,11 @@ pub const SegmentStore = struct {
         const capacity: usize = @max(8, std.mem.alignForward(usize, initial_capacity, 8));
 
         const buffer = allocator.alignedAlloc(u8, .@"8", capacity) catch @panic("TODO: OOM");
-        const segments = std.ArrayList([]align(8) u8).initCapacity(allocator, 8) catch @panic("TODO: OOM");
+        var segments = std.ArrayList([]align(8) u8).initCapacity(allocator, 8) catch @panic("TODO: OOM");
         segments.append(allocator, buffer[0..0]) catch unreachable;
 
-        const capacities: std.ArrayList(u32) = .initCapacity(allocator, 8) catch @panic("TODO: OOM");
-        capacities.append(allocator, capacity) catch unreachable;
+        var capacities = std.ArrayList(u32).initCapacity(allocator, 8) catch @panic("TODO: OOM");
+        capacities.append(allocator, @truncate(capacity)) catch unreachable;
 
         return .{
             .segments = segments,
@@ -113,51 +113,52 @@ pub const SegmentStore = struct {
     }
 
     pub fn deinit(self: *SegmentStore) void {
-        for (self.segments.items) |bytes| {
-            self.allocator.free(bytes);
+        for (self.segments.items, 0..) |bytes, i| {
+            self.allocator.free(bytes.ptr[0..self.capacities.items[i]]);
         }
         self.segments.deinit(self.allocator);
+        self.capacities.deinit(self.allocator);
     }
 
     // get the first ptr word context
     pub fn root(self: *SegmentStore) BuildContext {
-        if (self.segments.items[0] == 0) {
+        if (self.segments.items[0].len == 0) {
             _ = self.reserve(0, 1);
         }
         return .{ .store = self, .segment = 0, .offset_words = 0 };
     }
 
-    pub inline fn get(self: *const SegmentStore, idx: u32) []u8 {
+    pub inline fn get(self: *const SegmentStore, idx: u32) []align(8) u8 {
         return self.segments.items[idx];
     }
 
     pub inline fn segmentUsed(self: *const SegmentStore, segment: u32) u32 {
-        return self.segments.items[segment].len;
+        return @intCast(self.segments.items[segment].len);
     }
 
     /// Returns the segment index
     pub fn add(self: *SegmentStore, words: u32) u32 {
-        const min_addr = std.mem.alignForward(u64, words, 8);
+        const min_addr = std.mem.alignForward(u64, words * 8, 8);
         const new_capacity = std.mem.alignForward(u64, self.capacities.last().? * 2, 8);
         const capacity: u64 = @max(new_capacity, min_addr);
-        const buffer = self.allocator.alignedAlloc(u8, 8, capacity) catch @panic("TODO: OOM");
+        const buffer = self.allocator.alignedAlloc(u8, .@"8", capacity) catch @panic("TODO: OOM");
 
         self.segments.append(self.allocator, buffer[0..0]) catch @panic("TODO: OOM");
-        self.sizes.append(self.allocator, buffer.len) catch @panic("TODO: OOM");
-        return self.segments.items.len - 1;
+        self.capacities.append(self.allocator, @truncate(buffer.len)) catch @panic("TODO: OOM");
+        return @intCast(self.segments.items.len - 1);
     }
 
     /// Zeroed reserved memory and returns the word offset where the range starts.
     pub fn reserve(self: *SegmentStore, segment: u32, words: u32) u32 {
         const bytes: u64 = words * 8;
-        const used = self.segmentUsed(segment);
-        const capacity = self.capacities[segment];
-        const seg = self.segments.items[segment][0..capacity];
+        const used: usize = @intCast(self.segmentUsed(segment));
+        const capacity = self.capacities.items[segment];
+        const seg = self.segments.items[segment].ptr[0..capacity];
 
-        std.debug.assert(bytes > capacity - used);
+        std.debug.assert(bytes <= capacity - used);
         @memset(seg[used .. used + bytes], 0);
         self.segments.items[segment] = seg[0 .. used + bytes];
-        return used;
+        return @intCast(used / 8);
     }
 
     pub fn asSegements(self: *const SegmentStore) Segments {
@@ -196,13 +197,13 @@ pub const Segments = struct {
     pub inline fn wordAt(self: Segments, idx: u32, offset: u64) u64 {
         std.debug.assert((std.math.divExact(u64, offset, 8) catch null) != null);
         const segment = self.get(idx);
-        std.debug.assert(offset + 8 < segment.len);
-        return alignedReadInt(u64, @alignCast(segment[offset..]));
+        std.debug.assert(offset + 8 <= segment.len);
+        return alignedReadInt(u64, @alignCast(segment[@intCast(offset)..]));
     }
 
     /// Validates that [start_word, start_word + words) is inside `segment`.
     pub fn checkObject(self: Segments, idx: u32, start_word: u32, words: u32) bool {
-        if (idx >= self.items[idx].len) return false;
+        if (idx >= self.items.len) return false;
 
         const start_bytes: u64 = start_word * 8;
         const bytes: u64 = words * 8;
@@ -229,7 +230,7 @@ pub const BuildContext = struct {
     pub fn alloc(self: *const BuildContext, prefered_segment: u32, words: u32) BuildContext {
         const bytes: u64 = words * 8;
 
-        if (self.store.capacities[prefered_segment] - self.store.segmentUsed(prefered_segment) >= bytes) {
+        if (self.store.capacities.items[prefered_segment] - self.store.segmentUsed(prefered_segment) >= bytes) {
             return .{
                 .store = self.store,
                 .segment = prefered_segment,
@@ -239,8 +240,8 @@ pub const BuildContext = struct {
 
         for (0..self.store.segments.items.len) |i| {
             if (i == prefered_segment) continue;
-            const spare: u32 = self.store.capacities[i] - self.store.segmentUsed(i);
-            if (spare > bytes) {
+            const spare: u32 = self.store.capacities.items[i] - self.store.segmentUsed(@intCast(i));
+            if (spare >= bytes) {
                 return .{
                     .store = self.store,
                     .segment = @intCast(i),
@@ -265,7 +266,7 @@ pub const BuildContext = struct {
 
         const new = (old & ~mask) | bit;
 
-        self.content.writeInt(u8, offset, new);
+        self.writeInt(u8, offset, new);
     }
 
     pub fn writeInt(self: *const BuildContext, T: type, sized_offset: u32, value: T) void {
@@ -274,7 +275,7 @@ pub const BuildContext = struct {
 
         std.debug.assert(self.store.capacities.items[self.segment] >= offset + size);
 
-        alignedWriteInt(T, self.store.get(self.segment)[offset .. offset + size], value);
+        alignedWriteInt(T, @alignCast(self.store.get(self.segment)[offset .. offset + size]), value);
     }
 
     pub fn writeRawPtr(self: *const BuildContext, ptr: Ptr) void {
@@ -296,25 +297,20 @@ pub const BuildContext = struct {
             },
             .list => {
                 const ls = ptr.list;
-                if (ls.element_size == 7) {
-                    const size_in_bits: u8 = switch (ls.element_size) {
-                        0 => 0,
-                        1 => 0,
-                        2 => 8,
-                        3 => 16,
-                        4 => 32,
-                        5, 6 => 64,
-                        7 => unreachable,
-                    };
-
-                    const size_in_words = std.math.divCeil(u32, size_in_bits * ls.elements_or_words, 64) catch @panic("TODO: OutOfBounds");
-                    to_alloc = size_in_words;
-                } else {
-                    to_alloc = ls.elements_or_words + 1;
-                }
+                to_alloc = switch (ls.element_size) {
+                    0 => 0,
+                    1 => (ls.elements_or_words + 63) / 64,
+                    2 => (ls.elements_or_words + 7) / 8,
+                    3 => (ls.elements_or_words + 3) / 4,
+                    4 => (ls.elements_or_words + 1) / 2,
+                    5, 6 => ls.elements_or_words,
+                    7 => ls.elements_or_words + 1,
+                };
             },
-            .inter_segment => return self.writeRawPtr(ptr),
-            .capability => return self.writeRawPtr(ptr),
+            .inter_segment, .capability => {
+                self.writeRawPtr(ptr);
+                return self.*;
+            },
         }
 
         const ctx = self.alloc(self.segment, to_alloc);
@@ -322,10 +318,10 @@ pub const BuildContext = struct {
         if (ctx.segment == self.segment) {
             switch (ptr.tag()) {
                 .@"struct" => {
-                    ptr.@"struct".offset_words = ctx.offset_words - self.offset_words - 1;
+                    ptr.@"struct".offset_words = std.math.cast(i30, ctx.offset_words - self.offset_words - 1) orelse @panic("TODO: return build error");
                 },
                 .list => {
-                    ptr.list.offset_words = ctx.offset_words - self.offset_words - 1;
+                    ptr.list.offset_words = std.math.cast(i30, ctx.offset_words - self.offset_words - 1) orelse @panic("TODO: return build error");
                 },
                 else => unreachable,
             }
@@ -333,7 +329,7 @@ pub const BuildContext = struct {
             ptr = Ptr{
                 .inter_segment = .{
                     .double = false,
-                    .offset = ctx.offset_words,
+                    .offset = @intCast(ctx.offset_words),
                     .segment = ctx.segment,
                 },
             };
@@ -355,19 +351,17 @@ pub const BuildContext = struct {
     pub fn getOrInitPtr(
         self: *const BuildContext,
         offset_words: u32,
-        T: type,
-        trait: BuilderCreatorTrait(T),
-    ) Error!T {
+        BuilderT: type,
+        ReaderT: type,
+        trait: BuilderCreatorTrait(BuilderT, ReaderT),
+    ) Error!BuilderT {
         var ctx = self.*;
         ctx.offset_words += offset_words;
         const raw = ctx.asReader().readPtrRaw();
         if (raw.bits == 0) {
-            ctx = ctx.writePtr(trait.ptr);
-            return trait.from_context(ctx);
-        } else {
-            ctx = try ctx.readPtr();
-            return trait.from_context(ctx);
+            _ = ctx.writePtr(trait.ptr);
         }
+        return trait.from_context(ctx);
     }
 
     pub fn asReader(self: *const BuildContext) ReadContext {
@@ -405,11 +399,44 @@ pub const StructBuilder = struct {
         return self.context.writeInt(T, sized_offset, value);
     }
 
-    pub fn getOrInitPtrField(self: *const StructBuilder, ptr_no: u32, T: type, trait: BuilderCreatorTrait(T)) T {
-        if (ptr_no > self.ptr_words) {
+    pub fn writeStringField(self: *const StructBuilder, ptr_no: u16, value: [:0]const u8) Error!void {
+        if (ptr_no >= self.ptr_words) return Error.OutOfBounds;
+
+        var ctx = self.context;
+        ctx.offset_words += self.data_words + ptr_no;
+
+        var list = ListBuilder(u8).fromContext(ctx);
+        const len = std.math.cast(u29, value.len + 1) orelse return Error.OutOfBounds;
+        list.init(len);
+
+        for (value, 0..) |byte, i| list.set(@intCast(i), byte);
+        list.set(@intCast(value.len), 0);
+    }
+
+    pub fn writeDataField(self: *const StructBuilder, ptr_no: u16, value: []const u8) Error!void {
+        if (ptr_no >= self.ptr_words) return Error.OutOfBounds;
+
+        var ctx = self.context;
+        ctx.offset_words += self.data_words + ptr_no;
+
+        var list = ListBuilder(u8).fromContext(ctx);
+        const len = std.math.cast(u29, value.len) orelse return Error.OutOfBounds;
+        list.init(len);
+
+        for (value, 0..) |byte, i| list.set(@intCast(i), byte);
+    }
+
+    pub fn getOrInitPtrField(
+        self: *const StructBuilder,
+        ptr_no: u32,
+        BuilderT: type,
+        ReaderT: type,
+        trait: BuilderCreatorTrait(BuilderT, ReaderT),
+    ) BuilderT {
+        if (ptr_no >= self.ptr_words) {
             return trait.from_null(self.context);
         }
-        return self.context.getOrInitPtr(T, self.data_words + ptr_no, trait) catch unreachable;
+        return self.context.getOrInitPtr(self.data_words + ptr_no, BuilderT, ReaderT, trait) catch unreachable;
     }
 
     pub fn asReader(self: *const StructBuilder) StructReader {
@@ -426,15 +453,11 @@ pub fn ListBuilder(T: type) type {
         const Self = @This();
         const element_size: u3 = listElementSize(T);
 
-        const creator_trait = BuilderCreatorTrait(Self){
+        pub const creator_trait = BuilderCreatorTrait(Self, ListReader(T)){
             .from_context = fromContext,
             .from_null = fromContext,
             .reader_trait = ListReader(T).creator_trait,
-            .ptr = .{ .list = .{
-                .element_size = element_size,
-                .elements_or_words = 0,
-                .offset_words = 0,
-            } },
+            .ptr = Ptr.of_u64(0),
         };
 
         ptr: BuildContext,
@@ -472,24 +495,24 @@ pub fn ListBuilder(T: type) type {
         }
 
         pub fn asReader(self: *const Self) ListReader(T) {
-            return ListReader(T).fromReadContext(self.content.asReader());
+            return ListReader(T).fromPtr(self.content.asReader(), .{
+                .offset_words = 0,
+                .element_size = element_size,
+                .elements_or_words = self.length,
+            }) catch unreachable;
         }
     };
 }
 
-pub fn CompositeListBuilder(T: type, trait: BuilderCreatorTrait(T)) void {
+pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T, ReaderT)) type {
     return struct {
         const Self = @This();
 
-        const creator_trait = BuilderCreatorTrait(Self){
+        pub const creator_trait = BuilderCreatorTrait(Self, CompositeListReader(trait.Reader, trait.reader_trait)){
             .from_context = fromContext,
             .from_null = fromContext,
-            .reader_trait = CompositeListReader(T, trait.reader_trait).creator_trait,
-            .ptr = .{ .list = .{
-                .element_size = 7,
-                .elements_or_words = 0,
-                .offset_words = 0,
-            } },
+            .reader_trait = CompositeListReader(trait.Reader, trait.reader_trait).creator_trait,
+            .ptr = Ptr.of_u64(0),
         };
 
         ptr: BuildContext,
@@ -523,11 +546,14 @@ pub fn CompositeListBuilder(T: type, trait: BuilderCreatorTrait(T)) void {
         }
 
         pub fn set(self: *Self, index: u32) T {
-            const size: u32 = 8 * (trait.ptr.@"struct".data_words + trait.ptr.@"struct".ptr_words);
-            const offset = index * size;
+            const stride: u32 = trait.ptr.@"struct".data_words + trait.ptr.@"struct".ptr_words;
             var context = self.content;
-            context.offset_words += offset;
-            return trait.from_context(context);
+            context.offset_words += stride * index;
+            return trait.from_struct_builder.?(.{
+                .context = context,
+                .data_words = trait.ptr.@"struct".data_words,
+                .ptr_words = trait.ptr.@"struct".ptr_words,
+            });
         }
 
         pub fn asReader(self: *const Self) CompositeListReader(T, trait.reader_trait) {
@@ -542,6 +568,13 @@ pub fn CompositeListBuilder(T: type, trait: BuilderCreatorTrait(T)) void {
 }
 
 pub const AnyPointerBuilder = struct {
+    pub const creator_trait = BuilderCreatorTrait(@This(), AnyPointerReader){
+        .from_context = fromContext,
+        .from_null = fromContext,
+        .ptr = Ptr.of_u64(0),
+        .reader_trait = AnyPointerReader.creator_trait,
+    };
+
     context: BuildContext,
 
     pub fn fromContext(context: BuildContext) AnyPointerBuilder {
@@ -552,7 +585,12 @@ pub const AnyPointerBuilder = struct {
         return self.context.asReader().readPtrRaw().bits == 0;
     }
 
-    pub fn @"struct"(self: AnyPointerBuilder, T: type, trait: BuilderCreatorTrait(T)) void {
+    pub fn @"struct"(
+        self: AnyPointerBuilder,
+        BuilderT: type,
+        ReaderT: type,
+        trait: BuilderCreatorTrait(BuilderT, ReaderT),
+    ) BuilderT {
         return trait.from_context(self.context);
     }
 
@@ -585,13 +623,8 @@ pub const ReadContext = struct {
         };
     }
 
-    fn charge(self: ReadContext, words: u64) bool {
-        const budget = self.budget orelse return true;
-        return budget.charge(words);
-    }
-
     pub fn readPtrRaw(self: *const ReadContext) Ptr {
-        return Ptr.of_u64(self.segments.wordAt(self.segment, self.offset_words));
+        return Ptr.of_u64(self.segments.wordAt(self.segment, self.offset_words * 8));
     }
 
     pub const Resolved = struct { context: ReadContext, ptr: Ptr };
@@ -631,7 +664,7 @@ pub const ReadContext = struct {
                     }
 
                     // Double-far: word 0 points at the content, word 1 is a tag.
-                    const far_content = Ptr.of_u64(self.segments.wordAt(far.segment, far.offset));
+                    const far_content = Ptr.of_u64(self.segments.wordAt(far.segment, far.offset * 8));
                     switch (far_content.tag()) {
                         .inter_segment => {
                             const target = far_content.inter_segment;
@@ -644,7 +677,7 @@ pub const ReadContext = struct {
                         else => return Error.InvalidPointer,
                     }
 
-                    tag = Ptr.of_u64(self.segments.wordAt(far.segment, @as(u32, far.offset) + 1));
+                    tag = Ptr.of_u64(self.segments.wordAt(far.segment, (far.offset + 1) * 8));
                 },
                 .@"struct" => {
                     const strct = raw.@"struct";
@@ -745,11 +778,11 @@ pub const ReadContext = struct {
 
     pub fn readInt(self: *const ReadContext, comptime T: type, sized_offset: u32) T {
         const size_in_bytes = @sizeOf(T);
-        const offset = self.offset_words + sized_offset * size_in_bytes;
+        const offset = self.offset_words * 8 + sized_offset * size_in_bytes;
         const segment = self.segments.get(self.segment);
 
-        std.debug.assert(segment.len > offset + size_in_bytes);
-        return alignedReadInt(T, segment[offset .. offset + size_in_bytes]);
+        std.debug.assert(segment.len >= offset + size_in_bytes);
+        return alignedReadInt(T, @alignCast(segment[offset .. offset + size_in_bytes]));
     }
 
     pub fn readBool(self: *const ReadContext, offset: u32, shift: u3) bool {
@@ -787,18 +820,25 @@ pub fn ReaderCreatorTrait(T: type) type {
     return struct {
         from_null: fn (ReadContext) T,
         from_context: fn (context: ReadContext) Error!T,
+        /// Used when the context already points at the struct content rather than
+        /// at a pointer word, e.g. for inline-composite list elements.
+        from_struct_reader: ?fn (StructReader) T = null,
     };
 }
 
-pub fn BuilderCreatorTrait(T: type) type {
+pub fn BuilderCreatorTrait(T: type, ReaderT: type) type {
     return struct {
         from_null: fn (BuildContext) T,
         from_context: fn (context: BuildContext) T,
-        // compile time description of the pointer.
-        // the offset is unnecessary.
-        comptime ptr: Ptr = Ptr.of_u64(0),
+        /// Used when the context already points at the struct content rather than
+        /// at a pointer word, e.g. for inline-composite list elements.
+        from_struct_builder: ?fn (StructBuilder) T = null,
+        // Description of the pointer to create when the field is null.
+        // The offset is unnecessary.
+        ptr: Ptr = Ptr.of_u64(0),
 
-        reader_trait: ReaderCreatorTrait(T),
+        Reader: type = ReaderT,
+        reader_trait: ReaderCreatorTrait(ReaderT),
     };
 }
 
@@ -808,12 +848,12 @@ pub const StructReader = struct {
     ptr_words: u16,
 
     pub fn readIntField(self: *const StructReader, comptime T: type, sized_offset: u32) T {
-        if (@sizeOf(T) * sized_offset > self.data_words * 8) return 0;
+        if (@sizeOf(T) * sized_offset >= self.data_words * 8) return 0;
         return self.context.readInt(T, sized_offset);
     }
 
-    pub fn readBoolField(self: *const StructReader, offset: u32, shift: u8) bool {
-        if (offset > self.data_words) return false;
+    pub fn readBoolField(self: *const StructReader, offset: u32, shift: u3) bool {
+        if (offset >= self.data_words * 8) return false;
         return self.context.readBool(offset, shift);
     }
 
@@ -830,11 +870,11 @@ pub const StructReader = struct {
     }
 
     pub fn readStringField(self: *const StructReader, ptr_no: u16) Error![:0]const u8 {
-        return self.readPtrField(ListReader(u8), ListReader(u8).creator_trait, ptr_no);
+        return (try self.readPtrField(ListReader(u8), ListReader(u8).creator_trait, ptr_no)).string();
     }
 
     pub fn readDataField(self: *const StructReader, ptr_no: u16) Error![]const u8 {
-        return self.readPtrField(ListReader(u8), ListReader(u8).creator_trait, ptr_no);
+        return (try self.readPtrField(ListReader(u8), ListReader(u8).creator_trait, ptr_no)).data();
     }
 };
 
@@ -855,13 +895,13 @@ fn listElementSize(comptime T: type) u3 {
 
 pub const AnyPointerReader = struct {
     pub const creator_trait = ReaderCreatorTrait(@This()){
-        .from_context = fromReadContext,
-        .from_null = fromReadContext,
+        .from_context = fromContext,
+        .from_null = fromContext,
     };
 
     context: ReadContext,
 
-    pub fn fromReadContext(context: ReadContext) Error!AnyPointerReader {
+    pub fn fromContext(context: ReadContext) Error!AnyPointerReader {
         return .{ .context = context };
     }
 
@@ -869,7 +909,7 @@ pub const AnyPointerReader = struct {
         const resolved = try self.context.readPtr();
 
         return switch (resolved.ptr.tag()) {
-            .@"struct" => trait.from_context(.{ .context = resolved.context }),
+            .@"struct" => trait.from_context(self.context),
             else => Error.TypeMismatch,
         };
     }
@@ -915,7 +955,7 @@ pub const AnyPointerReader = struct {
         };
     }
 
-    pub fn asCapability(self: *const AnyPointerReader) u32 {
+    pub fn asCapability(self: *const AnyPointerReader) Error!u32 {
         const resolved = self.context.readPtrRaw();
         return switch (resolved.ptr.tag()) {
             .capability => resolved.ptr.capability.index,
@@ -928,7 +968,7 @@ pub fn ListReader(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        const creator_trait = ReaderCreatorTrait(Self){
+        pub const creator_trait = ReaderCreatorTrait(Self){
             .from_context = Self.fromReadContext,
             .from_null = Self.fromNull,
         };
@@ -941,7 +981,7 @@ pub fn ListReader(comptime T: type) type {
             return .{ .context = context, .element_size = 0, .length = 0 };
         }
 
-        pub fn fromReadContext(context: *const ReadContext) Error!Self {
+        pub fn fromReadContext(context: ReadContext) Error!Self {
             const resolved = try context.readPtr();
             if (resolved.ptr.bits == 0) return Self.fromNull(resolved.context);
 
@@ -988,7 +1028,7 @@ pub fn ListReader(comptime T: type) type {
 pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
     return struct {
         const Self = @This();
-        const creator_trait = ReaderCreatorTrait(Self){
+        pub const creator_trait = ReaderCreatorTrait(Self){
             .from_context = fromContext,
             .from_null = fromNull,
         };
@@ -1010,6 +1050,7 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
 
             const tag_ptr = resolved.context.readPtrRaw();
             if (tag_ptr.tag() != .@"struct") return Error.InvalidPointer;
+            if (tag_ptr.@"struct".offset_words < 0) return Error.InvalidPointer;
 
             resolved.context.offset_words += 1;
 
@@ -1017,7 +1058,7 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
                 .context = resolved.context,
                 .data_words = tag_ptr.@"struct".data_words,
                 .ptr_words = tag_ptr.@"struct".ptr_words,
-                .length = @truncate(tag_ptr.@"struct".offset_words),
+                .length = @intCast(tag_ptr.@"struct".offset_words),
             };
         }
 
@@ -1028,7 +1069,11 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
             const struct_size_in_words: u32 = self.data_words + self.ptr_words;
             context.offset_words += struct_size_in_words * idx;
 
-            return trait.from_context(context);
+            return trait.from_struct_reader.?(.{
+                .context = context,
+                .data_words = self.data_words,
+                .ptr_words = self.ptr_words,
+            });
         }
 
         pub fn iter(self: Self) ListIterator(Self, T) {
@@ -1071,26 +1116,27 @@ pub const SerializationError = error{
 
 pub const Deserializer = struct {
     pub fn readSegmentCount(bytes: []align(8) const u8) u32 {
-        const count = alignedReadInt(u32, bytes) + 1;
-        return count;
+        return alignedReadInt(u32, @alignCast(bytes)) + 1;
     }
 
-    pub fn parse(bytes: []align(8) const u8, segments: *[][]align(8) u8) SerializationError!void {
+    pub fn parse(bytes: []align(8) const u8, segments: *[][]align(8) const u8) SerializationError!void {
         if (bytes.len < 8) return error.MessageEndsPrematurely;
-        const count = alignedReadInt(u32, bytes) + 1;
+        const count = readSegmentCount(bytes);
         if (count > segments.len) return SerializationError.InvalidSegmentCount;
 
-        const header_bytes = std.mem.alignForward(usize, count * 4, 8);
-        if (bytes < header_bytes) return error.MessageEndsPrematurely;
+        const header_bytes = std.mem.alignForward(usize, 4 * @as(usize, count), 8);
+        if (bytes.len < header_bytes) return error.MessageEndsPrematurely;
 
         var start: usize = header_bytes;
         for (0..count) |i| {
-            const words: u32 = alignedReadInt(u32, bytes[4 + i * 4]) * 8;
-            if (words > max_segment_words) return error.MessageTooLarge;
-            const end = start + words * 8;
+            const segment_words: u32 = alignedReadInt(u32, @alignCast(bytes[4 + i * 4 ..]));
+            if (segment_words > max_segment_words) return error.MessageTooLarge;
+
+            const segment_len: usize = segment_words * 8;
+            const end = std.math.add(usize, start, segment_len) catch return error.MessageTooLarge;
             if (bytes.len < end) return SerializationError.MessageEndsPrematurely;
 
-            segments[i] = bytes[start..end];
+            segments.*[i] = @alignCast(bytes[start..end]);
             start = end;
         }
     }
