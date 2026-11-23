@@ -210,6 +210,86 @@ const OneWord = struct {
     };
 };
 
+const BigStruct = struct {
+    pub const Reader = struct {
+        reader: capnp.StructReader,
+
+        pub fn fromStructReader(reader: capnp.StructReader) Reader {
+            return .{ .reader = reader };
+        }
+
+        pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!Reader {
+            const resolved = try context.readPtr();
+            return switch (resolved.ptr.tag()) {
+                .@"struct" => .{ .reader = .{
+                    .context = resolved.context,
+                    .data_words = resolved.ptr.@"struct".data_words,
+                    .ptr_words = resolved.ptr.@"struct".ptr_words,
+                } },
+                else => capnp.Error.TypeMismatch,
+            };
+        }
+
+        pub fn fromNull(context: capnp.ReadContext) Reader {
+            return .{ .reader = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+
+        pub fn getValue(self: Reader) u64 {
+            return self.reader.readIntField(u64, 0);
+        }
+    };
+
+    pub const Builder = struct {
+        builder: capnp.StructBuilder,
+
+        pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+        }
+
+        pub fn fromStructBuilder(builder: capnp.StructBuilder) Builder {
+            return .{ .builder = builder };
+        }
+
+        pub fn fromNull(context: capnp.BuildContext) Builder {
+            return .{ .builder = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+
+        pub fn setValue(self: Builder, value: u64) void {
+            self.builder.writeIntField(u64, 0, value);
+        }
+    };
+
+    pub const reader_trait = capnp.ReaderCreatorTrait(Reader){
+        .from_context = Reader.fromReadContext,
+        .from_null = Reader.fromNull,
+        .from_struct_reader = Reader.fromStructReader,
+    };
+
+    pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
+        .from_null = Builder.fromNull,
+        .from_context = struct {
+            fn fromContext(context: capnp.BuildContext) Builder {
+                return Builder.fromBuildContext(context) catch unreachable;
+            }
+        }.fromContext,
+        .from_struct_builder = Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 9000,
+            .ptr_words = 0,
+        } },
+        .reader_trait = reader_trait,
+    };
+};
+
 test "regression: writeBoolField preserves sibling bits" {
     var store = capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
@@ -228,4 +308,35 @@ test "regression: writeBoolField preserves sibling bits" {
 
     value.builder.context.writeBool(0, 0, false);
     try testing.expectEqual(@as(u8, 0b10), value.builder.context.asReader().readInt(u8, 0));
+}
+
+test "regression: root struct larger than one segment must round-trip" {
+    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    defer store.deinit();
+
+    const root_ctx = store.root();
+    const content = root_ctx.writePtr(BigStruct.builder_trait.ptr);
+    var value = BigStruct.Builder.fromStructBuilder(.{
+        .context = content,
+        .data_words = BigStruct.builder_trait.ptr.@"struct".data_words,
+        .ptr_words = BigStruct.builder_trait.ptr.@"struct".ptr_words,
+    });
+    value.setValue(0xdead_beef);
+
+    const segments = store.asSegements();
+
+    // The root pointer must be a single-far pointer to segment 1.
+    const root_ptr = capnp.Ptr.of_u64(std.mem.readInt(u64, segments.items[0][0..8], .little));
+    try testing.expectEqual(.inter_segment, root_ptr.tag());
+    try testing.expectEqual(false, root_ptr.inter_segment.double);
+    try testing.expectEqual(1, root_ptr.inter_segment.segment);
+
+    // Segment 1 word 0 is the landing pad: a struct pointer with offset 0.
+    const pad_ptr = capnp.Ptr.of_u64(std.mem.readInt(u64, segments.items[1][0..8], .little));
+    try testing.expectEqual(.@"struct", pad_ptr.tag());
+    try testing.expectEqual(0, pad_ptr.@"struct".offset_words);
+    try testing.expectEqual(9000, pad_ptr.@"struct".data_words);
+
+    const reader = try BigStruct.Reader.fromReadContext(segments.root());
+    try testing.expectEqual(@as(u64, 0xdead_beef), reader.getValue());
 }

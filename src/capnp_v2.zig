@@ -224,13 +224,18 @@ pub const BuildContext = struct {
     offset_words: u32,
 
     pub fn getSegment(self: *const BuildContext) []align(8) u8 {
-        return self.store.segments[self.segment];
+        return self.store.segments.items[self.segment];
+    }
+
+    pub fn hasCapacity(self: *const BuildContext, segment: u32, words: u32) bool {
+        const bytes: u64 = words * 8;
+        return self.store.capacities.items[segment] - self.store.segmentUsed(segment) >= bytes;
     }
 
     pub fn alloc(self: *const BuildContext, prefered_segment: u32, words: u32) BuildContext {
         const bytes: u64 = words * 8;
 
-        if (self.store.capacities.items[prefered_segment] - self.store.segmentUsed(prefered_segment) >= bytes) {
+        if (self.hasCapacity(prefered_segment, words)) {
             return .{
                 .store = self.store,
                 .segment = prefered_segment,
@@ -313,7 +318,8 @@ pub const BuildContext = struct {
             },
         }
 
-        const ctx = self.alloc(self.segment, to_alloc);
+        to_alloc = if (self.hasCapacity(self.segment, to_alloc)) to_alloc else to_alloc + 1;
+        var ctx = self.alloc(self.segment, to_alloc);
 
         if (ctx.segment == self.segment) {
             switch (ptr.tag()) {
@@ -326,10 +332,13 @@ pub const BuildContext = struct {
                 else => unreachable,
             }
         } else {
+            const ptr_offset: u29 = @truncate(ctx.offset_words);
+            ctx.writeRawPtr(ptr);
+            ctx.offset_words += 1;
             ptr = Ptr{
                 .inter_segment = .{
                     .double = false,
-                    .offset = @intCast(ctx.offset_words),
+                    .offset = ptr_offset,
                     .segment = ctx.segment,
                 },
             };
@@ -638,7 +647,7 @@ pub const ReadContext = struct {
             hops += 1;
             if (hops > 2) return Error.InvalidPointer;
 
-            const raw = self.readPtrRaw();
+            const raw = ctx.readPtrRaw();
 
             var tag: Ptr = undefined;
             var content_segment: u32 = 0;
@@ -649,11 +658,11 @@ pub const ReadContext = struct {
                 .inter_segment => {
                     const far = raw.inter_segment;
 
-                    if (far.segment >= self.segments.count()) return Error.InvalidPointer;
+                    if (far.segment >= ctx.segments.count()) return Error.InvalidPointer;
 
                     const pad_words: u64 = if (far.double) 2 else 1;
 
-                    const segment_words: u64 = self.segments.get(far.segment).len / 8;
+                    const segment_words: u64 = ctx.segments.get(far.segment).len / 8;
                     if (@as(u64, far.offset) + pad_words > segment_words) return Error.InvalidPointer;
 
                     if (!far.double) {
@@ -664,12 +673,12 @@ pub const ReadContext = struct {
                     }
 
                     // Double-far: word 0 points at the content, word 1 is a tag.
-                    const far_content = Ptr.of_u64(self.segments.wordAt(far.segment, far.offset * 8));
+                    const far_content = Ptr.of_u64(ctx.segments.wordAt(far.segment, far.offset * 8));
                     switch (far_content.tag()) {
                         .inter_segment => {
                             const target = far_content.inter_segment;
                             if (target.double) return Error.InvalidPointer;
-                            if (target.segment >= self.segments.count()) return Error.InvalidPointer;
+                            if (target.segment >= ctx.segments.count()) return Error.InvalidPointer;
 
                             content_segment = target.segment;
                             content_word_offset = target.offset;
@@ -677,13 +686,13 @@ pub const ReadContext = struct {
                         else => return Error.InvalidPointer,
                     }
 
-                    tag = Ptr.of_u64(self.segments.wordAt(far.segment, (far.offset + 1) * 8));
+                    tag = Ptr.of_u64(ctx.segments.wordAt(far.segment, (far.offset + 1) * 8));
                 },
                 .@"struct" => {
                     const strct = raw.@"struct";
-                    content_segment = self.segment;
+                    content_segment = ctx.segment;
 
-                    const tmp: i64 = @as(i64, self.offset_words) + 1 + @as(i32, strct.offset_words);
+                    const tmp: i64 = @as(i64, ctx.offset_words) + 1 + @as(i32, strct.offset_words);
                     if (tmp < 0) return Error.InvalidPointer;
 
                     content_word_offset = @intCast(tmp);
@@ -691,9 +700,9 @@ pub const ReadContext = struct {
                 },
                 .list => {
                     const ls = raw.list;
-                    content_segment = self.segment;
+                    content_segment = ctx.segment;
 
-                    const tmp: i64 = @as(i64, self.offset_words) + 1 + @as(i32, ls.offset_words);
+                    const tmp: i64 = @as(i64, ctx.offset_words) + 1 + @as(i32, ls.offset_words);
                     if (tmp < 0) return Error.InvalidPointer;
 
                     content_word_offset = @intCast(tmp);
@@ -705,7 +714,7 @@ pub const ReadContext = struct {
                 .@"struct" => {
                     const strct = tag.@"struct";
                     const words = @as(u32, strct.data_words) + strct.ptr_words;
-                    if (self.segments.checkObject(content_segment, content_word_offset, words) == false) {
+                    if (!ctx.segments.checkObject(content_segment, content_word_offset, words)) {
                         return Error.OutOfBounds;
                     }
 
@@ -742,11 +751,11 @@ pub const ReadContext = struct {
                     if (ls.element_size != 7) {
                         const size_in_words = std.math.divCeil(u32, size_in_bits * ls.elements_or_words, 64) catch @panic("TODO: OutOfBounds");
 
-                        if (!self.segments.checkObject(content_segment, content_word_offset, size_in_words)) {
+                        if (!ctx.segments.checkObject(content_segment, content_word_offset, size_in_words)) {
                             return Error.OutOfBounds;
                         }
                     } else {
-                        if (!self.segments.checkObject(content_segment, content_word_offset, ls.elements_or_words + 1)) {
+                        if (!ctx.segments.checkObject(content_segment, content_word_offset, ls.elements_or_words + 1)) {
                             return Error.OutOfBounds;
                         }
                     }
@@ -848,7 +857,7 @@ pub const StructReader = struct {
     ptr_words: u16,
 
     pub fn readIntField(self: *const StructReader, comptime T: type, sized_offset: u32) T {
-        if (@sizeOf(T) * sized_offset >= self.data_words * 8) return 0;
+        if (@sizeOf(T) * sized_offset >= @as(u32, self.data_words) * 8) return 0;
         return self.context.readInt(T, sized_offset);
     }
 
@@ -1175,7 +1184,6 @@ test "alignedReadInt" {
         var buffer: [4]u8 align(4) = undefined;
         const value: u32 = 0x12345678;
         std.mem.writeInt(u32, &buffer, value, .little);
-        std.debug.print("AAA {d}\n", .{@alignOf([4]u8)});
         try std.testing.expectEqual(value, alignedReadInt(u32, buffer[0..4]));
     }
     {
