@@ -120,6 +120,11 @@ pub const SegmentStore = struct {
         self.capacities.deinit(self.allocator);
     }
 
+    pub fn rootStruct(self: *SegmentStore, T: type, R: type, trait: BuilderCreatorTrait(T, R)) !T {
+        const ctx = self.root();
+        return ctx.getOrInitPtr(0, T, R, trait);
+    }
+
     // get the first ptr word context
     pub fn root(self: *SegmentStore) BuildContext {
         if (self.segments.items[0].len == 0) {
@@ -172,6 +177,10 @@ pub const SegmentStore = struct {
 
 pub const Segments = struct {
     items: []const []align(8) const u8,
+
+    pub fn rootStruct(self: Segments, T: type, trait: ReaderCreatorTrait(T)) !T {
+        return trait.from_context(self.root());
+    }
 
     // get the first ptr word context
     pub fn root(self: Segments) ReadContext {
@@ -352,16 +361,6 @@ pub const BuildContext = struct {
         return ctx;
     }
 
-    pub fn readPtr(self: *const BuildContext) Error!BuildContext {
-        const resolved = try self.asReader().readPtr();
-
-        return .{
-            .store = self.store,
-            .segment = resolved.context.segment,
-            .offset_words = resolved.context.offset_words,
-        };
-    }
-
     pub fn getOrInitPtr(
         self: *const BuildContext,
         offset_words: u32,
@@ -393,15 +392,18 @@ pub const StructBuilder = struct {
     ptr_words: u16,
 
     pub fn fromContext(context: BuildContext) Error!StructBuilder {
-        const ptr = context.asReader().readPtrRaw();
-        if (ptr.tag() != .@"struct") {
+        const resolved = try context.asReader().readPtr();
+        if (resolved.ptr.tag() != .@"struct") {
             return Error.TypeMismatch;
         }
-        const ctx = try context.readPtr();
         return .{
-            .context = ctx,
-            .data_words = ptr.@"struct".data_words,
-            .ptr_words = ptr.@"struct".ptr_words,
+            .context = BuildContext{
+                .store = context.store,
+                .offset_words = resolved.context.offset_words,
+                .segment = resolved.context.segment,
+            },
+            .data_words = resolved.ptr.@"struct".data_words,
+            .ptr_words = resolved.ptr.@"struct".ptr_words,
         };
     }
 
@@ -469,7 +471,7 @@ pub fn ListBuilder(T: type) type {
 
         pub const creator_trait = BuilderCreatorTrait(Self, ListReader(T)){
             .from_context = fromContext,
-            .from_null = fromContext,
+            .from_null = fromNull,
             .reader_trait = ListReader(T).creator_trait,
             .ptr = Ptr.of_u64(0),
         };
@@ -478,7 +480,11 @@ pub fn ListBuilder(T: type) type {
         content: BuildContext,
         length: u29,
 
-        pub fn fromContext(context: BuildContext) Self {
+        pub fn fromNull(context: BuildContext) Self {
+            return .{ .ptr = context, .content = context, .length = 0 };
+        }
+
+        pub fn fromContext(context: BuildContext) Error!Self {
             return .{ .ptr = context, .content = context, .length = 0 };
         }
 
@@ -524,7 +530,7 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
 
         pub const creator_trait = BuilderCreatorTrait(Self, CompositeListReader(trait.Reader, trait.reader_trait)){
             .from_context = fromContext,
-            .from_null = fromContext,
+            .from_null = fromNull,
             .reader_trait = CompositeListReader(trait.Reader, trait.reader_trait).creator_trait,
             .ptr = Ptr.of_u64(0),
         };
@@ -533,7 +539,11 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
         content: BuildContext,
         length: u29,
 
-        pub fn fromContext(context: BuildContext) Self {
+        pub fn fromNull(context: BuildContext) Self {
+            return .{ .ptr = context, .content = context, .length = 0 };
+        }
+
+        pub fn fromContext(context: BuildContext) Error!Self {
             return .{ .ptr = context, .content = context, .length = 0 };
         }
 
@@ -843,7 +853,7 @@ pub fn ReaderCreatorTrait(T: type) type {
 pub fn BuilderCreatorTrait(T: type, ReaderT: type) type {
     return struct {
         from_null: fn (BuildContext) T,
-        from_context: fn (context: BuildContext) T,
+        from_context: fn (context: BuildContext) Error!T,
         /// Used when the context already points at the struct content rather than
         /// at a pointer word, e.g. for inline-composite list elements.
         from_struct_builder: ?fn (StructBuilder) T = null,
@@ -1074,7 +1084,9 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
         }
 
         pub fn fromContext(context: ReadContext) Error!Self {
-            if (context.readPtrRaw().tag() != .list) return Error.TypeMismatch;
+            const raw = context.readPtrRaw();
+            if (raw.bits == 0) return fromNull(context);
+            if (raw.tag() != .list) return Error.TypeMismatch;
 
             var resolved = try context.readPtr();
 

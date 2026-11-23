@@ -228,11 +228,7 @@ const OneWord = struct {
 
     pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
         .from_null = Builder.fromNull,
-        .from_context = struct {
-            fn fromContext(context: capnp.BuildContext) Builder {
-                return Builder.fromBuildContext(context) catch unreachable;
-            }
-        }.fromContext,
+        .from_context = Builder.fromBuildContext,
         .from_struct_builder = Builder.fromStructBuilder,
         .ptr = capnp.Ptr{ .@"struct" = .{
             .offset_words = 0,
@@ -272,7 +268,7 @@ const BigStruct = struct {
         builder: capnp.StructBuilder,
 
         pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(context) };
         }
 
         pub fn fromStructBuilder(builder: capnp.StructBuilder) Builder {
@@ -300,11 +296,7 @@ const BigStruct = struct {
 
     pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
         .from_null = Builder.fromNull,
-        .from_context = struct {
-            fn fromContext(context: capnp.BuildContext) Builder {
-                return Builder.fromBuildContext(context) catch unreachable;
-            }
-        }.fromContext,
+        .from_context = Builder.fromBuildContext,
         .from_struct_builder = Builder.fromStructBuilder,
         .ptr = capnp.Ptr{ .@"struct" = .{
             .offset_words = 0,
@@ -381,11 +373,7 @@ const ByteListHolder = struct {
 
     pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
         .from_null = Builder.fromNull,
-        .from_context = struct {
-            fn fromContext(context: capnp.BuildContext) Builder {
-                return Builder.fromBuildContext(context) catch unreachable;
-            }
-        }.fromContext,
+        .from_context = Builder.fromBuildContext,
         .from_struct_builder = Builder.fromStructBuilder,
         .ptr = capnp.Ptr{ .@"struct" = .{
             .offset_words = 0,
@@ -466,11 +454,7 @@ const ItemListHolder = struct {
 
     pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
         .from_null = Builder.fromNull,
-        .from_context = struct {
-            fn fromContext(context: capnp.BuildContext) Builder {
-                return Builder.fromBuildContext(context) catch unreachable;
-            }
-        }.fromContext,
+        .from_context = Builder.fromBuildContext,
         .from_struct_builder = Builder.fromStructBuilder,
         .ptr = capnp.Ptr{ .@"struct" = .{
             .offset_words = 0,
@@ -530,11 +514,7 @@ const Empty = struct {
 
     pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
         .from_null = Builder.fromNull,
-        .from_context = struct {
-            fn fromContext(context: capnp.BuildContext) Builder {
-                return Builder.fromBuildContext(context) catch unreachable;
-            }
-        }.fromContext,
+        .from_context = Builder.fromBuildContext,
         .from_struct_builder = Builder.fromStructBuilder,
         .ptr = capnp.Ptr{ .@"struct" = .{
             .offset_words = -1,
@@ -549,14 +529,8 @@ test "BUG: writeBoolField preserves sibling bits" {
     var store = capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
-    const root_ctx = store.root();
-    _ = root_ctx.writePtr(.{ .@"struct" = .{
-        .offset_words = 0,
-        .data_words = 1,
-        .ptr_words = 0,
-    } });
+    const value = try store.rootStruct(OneWord.Builder, OneWord.Reader, OneWord.builder_trait);
 
-    const value = try OneWord.Builder.fromBuildContext(root_ctx);
     value.builder.context.writeBool(0, 0, true);
     value.builder.context.writeBool(0, 1, true);
     try testing.expectEqual(@as(u8, 0b11), value.builder.context.asReader().readInt(u8, 0));
@@ -569,13 +543,7 @@ test "BUG: root struct larger than one segment must round-trip" {
     var store = capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
-    const root_ctx = store.root();
-    const content = root_ctx.writePtr(BigStruct.builder_trait.ptr);
-    var value = BigStruct.Builder.fromStructBuilder(.{
-        .context = content,
-        .data_words = BigStruct.builder_trait.ptr.@"struct".data_words,
-        .ptr_words = BigStruct.builder_trait.ptr.@"struct".ptr_words,
-    });
+    var value = try store.rootStruct(BigStruct.Builder, BigStruct.Reader, BigStruct.builder_trait);
     value.setValue(0xdead_beef);
 
     const segments = store.asSegements();
@@ -601,13 +569,7 @@ test "BUG: empty lists round-trip at the end of a segment" {
         var store = capnp.SegmentStore.init(testing.allocator, 65536);
         defer store.deinit();
 
-        const root_ctx = store.root();
-        const content = root_ctx.writePtr(ByteListHolder.builder_trait.ptr);
-        var holder = ByteListHolder.Builder.fromStructBuilder(.{
-            .context = content,
-            .data_words = 0,
-            .ptr_words = 1,
-        });
+        var holder = try store.rootStruct(ByteListHolder.Builder, ByteListHolder.Reader, ByteListHolder.builder_trait);
 
         var bytes = holder.getBytes();
         bytes.init(0);
@@ -622,13 +584,7 @@ test "BUG: empty lists round-trip at the end of a segment" {
         var store = capnp.SegmentStore.init(testing.allocator, 65536);
         defer store.deinit();
 
-        const root_ctx = store.root();
-        const content = root_ctx.writePtr(ItemListHolder.builder_trait.ptr);
-        var holder = ItemListHolder.Builder.fromStructBuilder(.{
-            .context = content,
-            .data_words = 0,
-            .ptr_words = 1,
-        });
+        var holder = try store.rootStruct(ItemListHolder.Builder, ItemListHolder.Reader, ItemListHolder.builder_trait);
 
         var items = holder.getItems();
         items.init(0);
@@ -644,8 +600,7 @@ test "BUG: empty struct is encoded with offset -1" {
     var store = capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
-    const root_ctx = store.root();
-    _ = root_ctx.writePtr(Empty.builder_trait.ptr);
+    _ = try store.rootStruct(Empty.Builder, Empty.Reader, Empty.builder_trait);
 
     const segments = store.asSegements();
     const root_ptr = capnp.Ptr.of_u64(std.mem.readInt(u64, segments.items[0][0..8], .little));
@@ -664,13 +619,7 @@ test "regresion: byte list that crosses a segment must round-trip" {
     defer store.deinit();
 
     {
-        const root_ctx = store.root();
-        const content = root_ctx.writePtr(ByteListHolder.builder_trait.ptr);
-        var holder = ByteListHolder.Builder.fromStructBuilder(.{
-            .context = content,
-            .data_words = 0,
-            .ptr_words = 1,
-        });
+        var holder = try store.rootStruct(ByteListHolder.Builder, ByteListHolder.Reader, ByteListHolder.builder_trait);
 
         var list = holder.getBytes();
         list.init(100_000);
@@ -680,7 +629,7 @@ test "regresion: byte list that crosses a segment must round-trip" {
     }
 
     const segments = store.asSegements();
-    const holder = try ByteListHolder.Reader.fromReadContext(segments.root());
+    const holder = try segments.rootStruct(ByteListHolder.Reader, ByteListHolder.reader_trait);
     const list = try holder.getBytes();
 
     try testing.expectEqual(@as(u29, 100_000), list.length);
