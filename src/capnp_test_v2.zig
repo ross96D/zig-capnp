@@ -1,6 +1,6 @@
 const std = @import("std");
 const capnp = @import("capnp_v2.zig");
-const schema = @import("capnpc").schema;
+const schema = @import("schema_v2.zig");
 const testing = std.testing;
 
 const ExpectedStruct = struct {
@@ -57,20 +57,17 @@ const expected_schema_structs = [_]ExpectedStruct{
     .{ .id = 0xfc69d5e1d630a151, .name = "CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.member", .data_words = 3, .ptr_words = 0, .is_group = true, .discriminant_count = 0, .discriminant_offset = 0 },
 };
 
-pub fn segmentsFromFile(file: std.Io.File, io: std.Io, allocator: std.mem.Allocator) !capnp.Segments {
-    var reader_buffer: [1084]u8 align(8) = undefined;
+pub fn segmentsFromFile(file: std.Io.File, io: std.Io, buffer_user: *[]align(8) u8, allocator: std.mem.Allocator) !capnp.Segments {
     const len = try file.length(io);
-    const freader = file.reader(io, &reader_buffer);
-    const reader = freader.interface;
 
-    const buffer: []u8 = allocator.alignedAlloc(u8, .@"8", len);
+    const buffer: []u8 = try allocator.alignedAlloc(u8, .@"8", len);
+    buffer_user.* = @alignCast(buffer);
+    _ = try file.readPositionalAll(io, buffer, 0);
 
-    try reader.readSliceAll(buffer);
+    const count = capnp.Deserializer.readSegmentCount(@alignCast(buffer));
+    var segments = try allocator.alloc([]align(8) const u8, count);
 
-    const count = capnp.Deserializer.readSegmentCount(&buffer);
-    const segments = try allocator.alloc([]align(8) u8, count);
-
-    try capnp.Deserializer.parse(&buffer, &segments);
+    try capnp.Deserializer.parse(@alignCast(buffer), &segments);
 
     return .{ .items = segments };
 }
@@ -79,17 +76,15 @@ test "golden: CodeGeneratorRequest node table" {
     const file = try std.Io.Dir.cwd().openFile(std.testing.io, "capnp-tests/06_schema.capnp.original.1.bin", .{});
     defer file.close(std.testing.io);
 
-    var segments = try segmentsFromFile(file, std.testing.io, std.testing.allocator);
+    var buffer: []align(8) u8 = undefined;
+    var segments = try segmentsFromFile(file, std.testing.io, &buffer, std.testing.allocator);
     defer {
-        for (segments.items) |item| {
-            std.testing.allocator.free(item);
-        }
         std.testing.allocator.free(segments.items);
+        std.testing.allocator.free(buffer);
     }
 
-    // segments.
-
-    const request = try message.getRootStruct(schema.CodeGeneratorRequest.Reader, schema.CodeGeneratorRequest.reader_trait);
+    const anyptr = try capnp.AnyPointerReader.fromContext(segments.root());
+    const request = try anyptr.asStruct(schema.CodeGeneratorRequest.Reader, schema.CodeGeneratorRequest.reader_trait);
     const nodes = try request.nodes();
 
     try std.testing.expectEqual(@as(u29, 43), nodes.length);
