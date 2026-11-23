@@ -130,6 +130,47 @@ test "golden: CodeGeneratorRequest node table" {
 // Test schemas (the minimum surface used by generated code)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn writeWord(segment: []u8, word_index: usize, value: u64) void {
+    std.mem.writeInt(u64, segment[word_index * 8 ..][0..8], value, .little);
+}
+
+fn structPointer(offset_words: i30, data_words: u16, ptr_words: u16) u64 {
+    return @bitCast(capnp.Ptr.StructD{
+        .offset_words = offset_words,
+        .data_words = data_words,
+        .ptr_words = ptr_words,
+    });
+}
+
+fn listPointer(offset_words: i30, element_size: u3, elements_or_words: u29) u64 {
+    return @bitCast(capnp.Ptr.ListD{
+        .offset_words = offset_words,
+        .element_size = element_size,
+        .elements_or_words = elements_or_words,
+    });
+}
+
+fn farPointer(segment: u32, offset_words: u29, double: bool) u64 {
+    return @bitCast(capnp.Ptr.InterSegment{
+        .double = double,
+        .offset = offset_words,
+        .segment = segment,
+    });
+}
+
+fn readContext(segments: [][]align(8) u8) capnp.ReadContext {
+    return capnp.ReadContext.fromSegments(segments);
+}
+
+/// Accepts any library error. Used where the exact error kind is an API choice.
+fn expectAnyError(result: anytype) !void {
+    if (result) |_| return error.TestExpectedError else |_| {}
+}
+
 const OneWord = struct {
     pub const Reader = struct {
         reader: capnp.StructReader,
@@ -290,6 +331,188 @@ const BigStruct = struct {
     };
 };
 
+const ByteListHolder = struct {
+    pub const Reader = struct {
+        reader: capnp.StructReader,
+
+        pub fn fromStructReader(reader: capnp.StructReader) Reader {
+            return .{ .reader = reader };
+        }
+
+        pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!Reader {
+            const resolved = try context.readPtr();
+            return switch (resolved.ptr.tag()) {
+                .@"struct" => .{ .reader = .{
+                    .context = resolved.context,
+                    .data_words = resolved.ptr.@"struct".data_words,
+                    .ptr_words = resolved.ptr.@"struct".ptr_words,
+                } },
+                else => capnp.Error.TypeMismatch,
+            };
+        }
+
+        pub fn fromNull(context: capnp.ReadContext) Reader {
+            return .{ .reader = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+
+        pub fn getBytes(self: Reader) capnp.Error!capnp.ListReader(u8) {
+            return self.reader.readPtrField(
+                capnp.ListReader(u8),
+                capnp.ListReader(u8).creator_trait,
+                0,
+            );
+        }
+    };
+
+    pub const Builder = struct {
+        builder: capnp.StructBuilder,
+
+        pub fn fromStructBuilder(builder: capnp.StructBuilder) Builder {
+            return .{ .builder = builder };
+        }
+
+        pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+        }
+
+        pub fn fromNull(context: capnp.BuildContext) Builder {
+            return .{ .builder = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+
+        pub fn getBytes(self: Builder) capnp.ListBuilder(u8) {
+            return self.builder.getOrInitPtrField(
+                0,
+                capnp.ListBuilder(u8),
+                capnp.ListReader(u8),
+                capnp.ListBuilder(u8).creator_trait,
+            );
+        }
+    };
+
+    pub const reader_trait = capnp.ReaderCreatorTrait(Reader){
+        .from_context = Reader.fromReadContext,
+        .from_null = Reader.fromNull,
+        .from_struct_reader = Reader.fromStructReader,
+    };
+
+    pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
+        .from_null = Builder.fromNull,
+        .from_context = struct {
+            fn fromContext(context: capnp.BuildContext) Builder {
+                return Builder.fromBuildContext(context) catch unreachable;
+            }
+        }.fromContext,
+        .from_struct_builder = Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 0,
+            .ptr_words = 1,
+        } },
+        .reader_trait = reader_trait,
+    };
+};
+
+const ItemListHolder = struct {
+    pub const Reader = struct {
+        reader: capnp.StructReader,
+
+        pub fn fromStructReader(reader: capnp.StructReader) Reader {
+            return .{ .reader = reader };
+        }
+
+        pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!Reader {
+            const resolved = try context.readPtr();
+            return switch (resolved.ptr.tag()) {
+                .@"struct" => .{ .reader = .{
+                    .context = resolved.context,
+                    .data_words = resolved.ptr.@"struct".data_words,
+                    .ptr_words = resolved.ptr.@"struct".ptr_words,
+                } },
+                else => capnp.Error.TypeMismatch,
+            };
+        }
+
+        pub fn fromNull(context: capnp.ReadContext) Reader {
+            return .{ .reader = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+
+        pub fn getItems(
+            self: Reader,
+        ) capnp.Error!capnp.CompositeListReader(OneWord.Reader, OneWord.reader_trait) {
+            return self.reader.readPtrField(
+                capnp.CompositeListReader(OneWord.Reader, OneWord.reader_trait),
+                capnp.CompositeListReader(OneWord.Reader, OneWord.reader_trait).creator_trait,
+                0,
+            );
+        }
+    };
+
+    pub const Builder = struct {
+        builder: capnp.StructBuilder,
+
+        pub fn fromStructBuilder(builder: capnp.StructBuilder) Builder {
+            return .{ .builder = builder };
+        }
+
+        pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+        }
+
+        pub fn fromNull(context: capnp.BuildContext) Builder {
+            return .{ .builder = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+
+        pub fn getItems(
+            self: Builder,
+        ) capnp.CompositeListBuilder(OneWord.Builder, OneWord.Reader, OneWord.builder_trait) {
+            return self.builder.getOrInitPtrField(
+                0,
+                capnp.CompositeListBuilder(OneWord.Builder, OneWord.Reader, OneWord.builder_trait),
+                capnp.CompositeListReader(OneWord.Reader, OneWord.reader_trait),
+                capnp.CompositeListBuilder(OneWord.Builder, OneWord.Reader, OneWord.builder_trait).creator_trait,
+            );
+        }
+    };
+
+    pub const reader_trait = capnp.ReaderCreatorTrait(Reader){
+        .from_context = Reader.fromReadContext,
+        .from_null = Reader.fromNull,
+        .from_struct_reader = Reader.fromStructReader,
+    };
+
+    pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
+        .from_null = Builder.fromNull,
+        .from_context = struct {
+            fn fromContext(context: capnp.BuildContext) Builder {
+                return Builder.fromBuildContext(context) catch unreachable;
+            }
+        }.fromContext,
+        .from_struct_builder = Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 0,
+            .ptr_words = 1,
+        } },
+        .reader_trait = reader_trait,
+    };
+};
+
 test "regression: writeBoolField preserves sibling bits" {
     var store = capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
@@ -339,4 +562,102 @@ test "regression: root struct larger than one segment must round-trip" {
 
     const reader = try BigStruct.Reader.fromReadContext(segments.root());
     try testing.expectEqual(@as(u64, 0xdead_beef), reader.getValue());
+}
+
+test "regression: empty lists round-trip at the end of a segment" {
+    {
+        var store = capnp.SegmentStore.init(testing.allocator, 65536);
+        defer store.deinit();
+
+        const root_ctx = store.root();
+        const content = root_ctx.writePtr(ByteListHolder.builder_trait.ptr);
+        var holder = ByteListHolder.Builder.fromStructBuilder(.{
+            .context = content,
+            .data_words = 0,
+            .ptr_words = 1,
+        });
+
+        var bytes = holder.getBytes();
+        bytes.init(0);
+
+        const segments = store.asSegements();
+        const reader = try ByteListHolder.Reader.fromReadContext(segments.root());
+        const list = try reader.getBytes();
+        try testing.expectEqual(@as(u29, 0), list.length);
+    }
+
+    {
+        var store = capnp.SegmentStore.init(testing.allocator, 65536);
+        defer store.deinit();
+
+        const root_ctx = store.root();
+        const content = root_ctx.writePtr(ItemListHolder.builder_trait.ptr);
+        var holder = ItemListHolder.Builder.fromStructBuilder(.{
+            .context = content,
+            .data_words = 0,
+            .ptr_words = 1,
+        });
+
+        var items = holder.getItems();
+        items.init(0);
+
+        const segments = store.asSegements();
+        const reader = try ItemListHolder.Reader.fromReadContext(segments.root());
+        const list = try reader.getItems();
+        try testing.expectEqual(@as(u29, 0), list.length);
+    }
+}
+
+test "regresion: byte list that crosses a segment must round-trip" {
+    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    defer store.deinit();
+
+    {
+        const root_ctx = store.root();
+        const content = root_ctx.writePtr(ByteListHolder.builder_trait.ptr);
+        var holder = ByteListHolder.Builder.fromStructBuilder(.{
+            .context = content,
+            .data_words = 0,
+            .ptr_words = 1,
+        });
+
+        var list = holder.getBytes();
+        list.init(100_000);
+
+        list.set(0, 0x12);
+        list.set(99_999, 0x34);
+    }
+
+    const segments = store.asSegements();
+    const holder = try ByteListHolder.Reader.fromReadContext(segments.root());
+    const list = try holder.getBytes();
+
+    try testing.expectEqual(@as(u29, 100_000), list.length);
+    try testing.expectEqual(@as(u8, 0x12), list.get(0));
+    try testing.expectEqual(@as(u8, 0x34), list.get(99_999));
+}
+
+test "regression: struct pointer with maximal offset must not overflow" {
+    var data: [16]u8 align(8) = @splat(0);
+    writeWord(data[0..], 0, structPointer(std.math.maxInt(i30), 0, 0));
+
+    var segments = [_][]align(8) u8{data[0..]};
+    var context = readContext(segments[0..]);
+
+    try std.testing.expectError(capnp.Error.OutOfBounds, context.readPtr());
+}
+
+test "regression: text without a NUL terminator is rejected" {
+    var data: [32]u8 align(8) = @splat(0);
+    writeWord(data[0..], 0, structPointer(0, 0, 1));
+    writeWord(data[0..], 1, listPointer(0, 2, 4));
+    data[16] = 'a';
+    data[17] = 'b';
+    data[18] = 'c';
+    data[19] = 'd';
+
+    var segments = [_][]align(8) u8{data[0..]};
+    const s = try capnp.StructReader.fromReadContext(readContext(segments[0..]));
+
+    try std.testing.expectError(capnp.Error.InvalidText, s.readStringField(0));
 }

@@ -150,7 +150,7 @@ pub const SegmentStore = struct {
 
     /// Zeroed reserved memory and returns the word offset where the range starts.
     pub fn reserve(self: *SegmentStore, segment: u32, words: u32) u32 {
-        const bytes: u64 = words * 8;
+        const bytes: u64 = @as(u64, words) * 8;
         const used: usize = @intCast(self.segmentUsed(segment));
         const capacity = self.capacities.items[segment];
         const seg = self.segments.items[segment].ptr[0..capacity];
@@ -205,8 +205,8 @@ pub const Segments = struct {
     pub fn checkObject(self: Segments, idx: u32, start_word: u32, words: u32) bool {
         if (idx >= self.items.len) return false;
 
-        const start_bytes: u64 = start_word * 8;
-        const bytes: u64 = words * 8;
+        const start_bytes: u64 = @as(u64, start_word) * 8;
+        const bytes: u64 = @as(u64, words) * 8;
         const segment_bytes: u64 = self.items[idx].len;
 
         if (start_bytes > segment_bytes) return false;
@@ -228,12 +228,12 @@ pub const BuildContext = struct {
     }
 
     pub fn hasCapacity(self: *const BuildContext, segment: u32, words: u32) bool {
-        const bytes: u64 = words * 8;
+        const bytes: u64 = @as(u64, words) * 8;
         return self.store.capacities.items[segment] - self.store.segmentUsed(segment) >= bytes;
     }
 
     pub fn alloc(self: *const BuildContext, prefered_segment: u32, words: u32) BuildContext {
-        const bytes: u64 = words * 8;
+        const bytes: u64 = @as(u64, words) * 8;
 
         if (self.hasCapacity(prefered_segment, words)) {
             return .{
@@ -276,7 +276,7 @@ pub const BuildContext = struct {
 
     pub fn writeInt(self: *const BuildContext, T: type, sized_offset: u32, value: T) void {
         const size = @sizeOf(T);
-        const offset: u64 = (self.offset_words * 8) + (sized_offset * size);
+        const offset: u64 = (@as(u64, self.offset_words) * 8) + (@as(u64, sized_offset) * size);
 
         std.debug.assert(self.store.capacities.items[self.segment] >= offset + size);
 
@@ -855,6 +855,18 @@ pub const StructReader = struct {
     context: ReadContext,
     data_words: u16,
     ptr_words: u16,
+
+    pub fn fromReadContext(context: ReadContext) Error!StructReader {
+        const resolved = try context.readPtr();
+        return switch (resolved.ptr.tag()) {
+            .@"struct" => .{
+                .context = resolved.context,
+                .data_words = resolved.ptr.@"struct".data_words,
+                .ptr_words = resolved.ptr.@"struct".ptr_words,
+            },
+            else => Error.TypeMismatch,
+        };
+    }
 
     pub fn readIntField(self: *const StructReader, comptime T: type, sized_offset: u32) T {
         if (@sizeOf(T) * sized_offset >= @as(u32, self.data_words) * 8) return 0;
