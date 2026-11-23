@@ -896,10 +896,14 @@ fn listElementSize(comptime T: type) u3 {
 pub const AnyPointerReader = struct {
     pub const creator_trait = ReaderCreatorTrait(@This()){
         .from_context = fromContext,
-        .from_null = fromContext,
+        .from_null = fromNull,
     };
 
     context: ReadContext,
+
+    pub fn fromNull(context: ReadContext) AnyPointerReader {
+        return .{ .context = context };
+    }
 
     pub fn fromContext(context: ReadContext) Error!AnyPointerReader {
         return .{ .context = context };
