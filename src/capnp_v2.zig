@@ -294,9 +294,14 @@ pub const BuildContext = struct {
         switch (ptr.tag()) {
             .@"struct" => {
                 const strc = ptr.@"struct";
-                if (strc.offset_words == 0 and strc.ptr_words == 0 and strc.data_words == 0) {
-                    self.writeInt(u64, 0, 0);
-                    return self.*;
+                if (strc.ptr_words == 0 and strc.data_words == 0) {
+                    if (strc.offset_words == 0) {
+                        self.writeInt(u64, 0, 0);
+                        return self.*;
+                    } else {
+                        self.writeRawPtr(ptr);
+                        return self.*;
+                    }
                 }
                 to_alloc = strc.data_words + strc.ptr_words;
             },
@@ -856,7 +861,7 @@ pub const StructReader = struct {
     data_words: u16,
     ptr_words: u16,
 
-    pub fn fromReadContext(context: ReadContext) Error!StructReader {
+    pub fn fromContext(context: ReadContext) Error!StructReader {
         const resolved = try context.readPtr();
         return switch (resolved.ptr.tag()) {
             .@"struct" => .{
@@ -994,7 +999,7 @@ pub fn ListReader(comptime T: type) type {
         const Self = @This();
 
         pub const creator_trait = ReaderCreatorTrait(Self){
-            .from_context = Self.fromReadContext,
+            .from_context = Self.fromContext,
             .from_null = Self.fromNull,
         };
 
@@ -1006,7 +1011,7 @@ pub fn ListReader(comptime T: type) type {
             return .{ .context = context, .element_size = 0, .length = 0 };
         }
 
-        pub fn fromReadContext(context: ReadContext) Error!Self {
+        pub fn fromContext(context: ReadContext) Error!Self {
             const resolved = try context.readPtr();
             if (resolved.ptr.bits == 0) return Self.fromNull(resolved.context);
 
@@ -1074,6 +1079,7 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
             var resolved = try context.readPtr();
 
             const tag_ptr = resolved.context.readPtrRaw();
+            if (tag_ptr.bits == 0) return Error.InvalidPointer;
             if (tag_ptr.tag() != .@"struct") return Error.InvalidPointer;
             if (tag_ptr.@"struct".offset_words < 0) return Error.InvalidPointer;
 

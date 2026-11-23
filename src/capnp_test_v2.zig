@@ -180,15 +180,7 @@ const OneWord = struct {
         }
 
         pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!Reader {
-            const resolved = try context.readPtr();
-            return switch (resolved.ptr.tag()) {
-                .@"struct" => .{ .reader = .{
-                    .context = resolved.context,
-                    .data_words = resolved.ptr.@"struct".data_words,
-                    .ptr_words = resolved.ptr.@"struct".ptr_words,
-                } },
-                else => capnp.Error.TypeMismatch,
-            };
+            return .{ .reader = try capnp.StructReader.fromContext(context) };
         }
 
         pub fn fromNull(context: capnp.ReadContext) Reader {
@@ -260,15 +252,7 @@ const BigStruct = struct {
         }
 
         pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!Reader {
-            const resolved = try context.readPtr();
-            return switch (resolved.ptr.tag()) {
-                .@"struct" => .{ .reader = .{
-                    .context = resolved.context,
-                    .data_words = resolved.ptr.@"struct".data_words,
-                    .ptr_words = resolved.ptr.@"struct".ptr_words,
-                } },
-                else => capnp.Error.TypeMismatch,
-            };
+            return .{ .reader = try capnp.StructReader.fromContext(context) };
         }
 
         pub fn fromNull(context: capnp.ReadContext) Reader {
@@ -340,15 +324,7 @@ const ByteListHolder = struct {
         }
 
         pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!Reader {
-            const resolved = try context.readPtr();
-            return switch (resolved.ptr.tag()) {
-                .@"struct" => .{ .reader = .{
-                    .context = resolved.context,
-                    .data_words = resolved.ptr.@"struct".data_words,
-                    .ptr_words = resolved.ptr.@"struct".ptr_words,
-                } },
-                else => capnp.Error.TypeMismatch,
-            };
+            return .{ .reader = try capnp.StructReader.fromContext(context) };
         }
 
         pub fn fromNull(context: capnp.ReadContext) Reader {
@@ -429,15 +405,7 @@ const ItemListHolder = struct {
         }
 
         pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!Reader {
-            const resolved = try context.readPtr();
-            return switch (resolved.ptr.tag()) {
-                .@"struct" => .{ .reader = .{
-                    .context = resolved.context,
-                    .data_words = resolved.ptr.@"struct".data_words,
-                    .ptr_words = resolved.ptr.@"struct".ptr_words,
-                } },
-                else => capnp.Error.TypeMismatch,
-            };
+            return .{ .reader = try capnp.StructReader.fromContext(context) };
         }
 
         pub fn fromNull(context: capnp.ReadContext) Reader {
@@ -513,7 +481,71 @@ const ItemListHolder = struct {
     };
 };
 
-test "regression: writeBoolField preserves sibling bits" {
+const Empty = struct {
+    pub const Reader = struct {
+        reader: capnp.StructReader,
+
+        pub fn fromStructReader(reader: capnp.StructReader) Reader {
+            return .{ .reader = reader };
+        }
+
+        pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!Reader {
+            return .{ .reader = try capnp.StructReader.fromContext(context) };
+        }
+
+        pub fn fromNull(context: capnp.ReadContext) Reader {
+            return .{ .reader = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+    };
+
+    pub const Builder = struct {
+        builder: capnp.StructBuilder,
+
+        pub fn fromStructBuilder(builder: capnp.StructBuilder) Builder {
+            return .{ .builder = builder };
+        }
+
+        pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+        }
+
+        pub fn fromNull(context: capnp.BuildContext) Builder {
+            return .{ .builder = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+    };
+
+    pub const reader_trait = capnp.ReaderCreatorTrait(Reader){
+        .from_context = Reader.fromReadContext,
+        .from_null = Reader.fromNull,
+        .from_struct_reader = Reader.fromStructReader,
+    };
+
+    pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
+        .from_null = Builder.fromNull,
+        .from_context = struct {
+            fn fromContext(context: capnp.BuildContext) Builder {
+                return Builder.fromBuildContext(context) catch unreachable;
+            }
+        }.fromContext,
+        .from_struct_builder = Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = -1,
+            .data_words = 0,
+            .ptr_words = 0,
+        } },
+        .reader_trait = reader_trait,
+    };
+};
+
+test "BUG: writeBoolField preserves sibling bits" {
     var store = capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
@@ -533,7 +565,7 @@ test "regression: writeBoolField preserves sibling bits" {
     try testing.expectEqual(@as(u8, 0b10), value.builder.context.asReader().readInt(u8, 0));
 }
 
-test "regression: root struct larger than one segment must round-trip" {
+test "BUG: root struct larger than one segment must round-trip" {
     var store = capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
@@ -564,7 +596,7 @@ test "regression: root struct larger than one segment must round-trip" {
     try testing.expectEqual(@as(u64, 0xdead_beef), reader.getValue());
 }
 
-test "regression: empty lists round-trip at the end of a segment" {
+test "BUG: empty lists round-trip at the end of a segment" {
     {
         var store = capnp.SegmentStore.init(testing.allocator, 65536);
         defer store.deinit();
@@ -608,6 +640,25 @@ test "regression: empty lists round-trip at the end of a segment" {
     }
 }
 
+test "BUG: empty struct is encoded with offset -1" {
+    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    defer store.deinit();
+
+    const root_ctx = store.root();
+    _ = root_ctx.writePtr(Empty.builder_trait.ptr);
+
+    const segments = store.asSegements();
+    const root_ptr = capnp.Ptr.of_u64(std.mem.readInt(u64, segments.items[0][0..8], .little));
+    try testing.expect(root_ptr.tag() == .@"struct");
+    try testing.expectEqual(-1, root_ptr.@"struct".offset_words);
+    try testing.expectEqual(0, root_ptr.@"struct".data_words);
+    try testing.expectEqual(0, root_ptr.@"struct".ptr_words);
+
+    const reader = try Empty.Reader.fromReadContext(segments.root());
+    try testing.expectEqual(0, reader.reader.data_words);
+    try testing.expectEqual(0, reader.reader.ptr_words);
+}
+
 test "regresion: byte list that crosses a segment must round-trip" {
     var store = capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
@@ -637,7 +688,7 @@ test "regresion: byte list that crosses a segment must round-trip" {
     try testing.expectEqual(@as(u8, 0x34), list.get(99_999));
 }
 
-test "regression: struct pointer with maximal offset must not overflow" {
+test "BUG: struct pointer with maximal offset must not overflow" {
     var data: [16]u8 align(8) = @splat(0);
     writeWord(data[0..], 0, structPointer(std.math.maxInt(i30), 0, 0));
 
@@ -647,7 +698,7 @@ test "regression: struct pointer with maximal offset must not overflow" {
     try std.testing.expectError(capnp.Error.OutOfBounds, context.readPtr());
 }
 
-test "regression: text without a NUL terminator is rejected" {
+test "BUG: text without a NUL terminator is rejected" {
     var data: [32]u8 align(8) = @splat(0);
     writeWord(data[0..], 0, structPointer(0, 0, 1));
     writeWord(data[0..], 1, listPointer(0, 2, 4));
@@ -657,7 +708,188 @@ test "regression: text without a NUL terminator is rejected" {
     data[19] = 'd';
 
     var segments = [_][]align(8) u8{data[0..]};
-    const s = try capnp.StructReader.fromReadContext(readContext(segments[0..]));
+    const s = try capnp.StructReader.fromContext(readContext(segments[0..]));
 
     try std.testing.expectError(capnp.Error.InvalidText, s.readStringField(0));
+}
+
+test "BUG: Ptr round-trips through u64" {
+    const words = [_]u64{
+        0,
+        structPointer(0, 1, 2),
+        structPointer(-1, 3, 4),
+        listPointer(0, 2, 17),
+        listPointer(-5, 7, 9000),
+        farPointer(3, 42, false),
+        farPointer(1, 0, true),
+        // Capability pointer: type 3, reserved bits zero, index 7.
+        (@as(u64, 7) << 32) | 3,
+    };
+
+    for (words) |word| {
+        try testing.expectEqual(word, capnp.Ptr.of_u64(word).to_u64());
+    }
+}
+
+test "BUG: scalar fields beyond the data section read as zero" {
+    var data: [16]u8 align(8) = @splat(0);
+    writeWord(data[0..], 0, structPointer(0, 1, 0));
+    writeWord(data[0..], 1, 0xffff_ffff_ffff_ffff);
+
+    var segments = [_][]align(8) u8{data[0..]};
+    const s = try capnp.StructReader.fromContext(readContext(segments[0..]));
+
+    // dataWords == 1, so offset 1 (8 bytes in) is outside the data section.
+    try testing.expectEqual(@as(u64, 0), s.readIntField(u64, 1));
+    try testing.expectEqual(false, s.readBoolField(8, 0));
+}
+
+test "BUG: primitive list indexing uses the element stride" {
+    var data: [10 * 8]u8 align(8) = @splat(0);
+    writeWord(data[0..], 0, structPointer(0, 0, 1));
+    writeWord(data[0..], 1, listPointer(0, 4, 8)); // element size 4 => 32-bit
+
+    for (0..8) |i| {
+        const value: u32 = @intCast(i * 7);
+        std.mem.writeInt(u32, data[16 + i * 4 ..][0..4], value, .little);
+    }
+
+    var segments = [_][]align(8) u8{data[0..]};
+    const s = try capnp.StructReader.fromContext(readContext(segments[0..]));
+
+    const list = try s.readPtrField(capnp.ListReader(u32), capnp.ListReader(u32).creator_trait, 0);
+    try testing.expectEqual(@as(u29, 8), list.length);
+
+    for (0..8) |i| {
+        try testing.expectEqual(@as(u32, @intCast(i * 7)), list.get(@intCast(i)));
+    }
+}
+
+test "readBoolField must mask the requested bit" {
+    var data: [16]u8 align(8) = @splat(0);
+    writeWord(data[0..], 0, structPointer(0, 1, 0));
+    writeWord(data[0..], 1, 0b11); // bits 0 and 1 set
+
+    var segments = [_][]align(8) u8{data[0..]};
+    const s = try capnp.StructReader.fromContext(readContext(segments[0..]));
+
+    try testing.expectEqual(true, s.readBoolField(0, 0));
+    try testing.expectEqual(true, s.readBoolField(0, 1));
+    try testing.expectEqual(false, s.readBoolField(0, 2));
+}
+
+test "BUG: alloc must allow an allocation that exactly fits a segment" {
+    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    defer store.deinit();
+
+    // minus one becuase root() always reserve space for the root pointer.
+    _ = store.root().alloc(0, 8192 - 1);
+
+    try testing.expectEqual(@as(usize, 1), store.segments.items.len);
+}
+
+test "BUG: struct pointer whose data section exceeds the segment is rejected" {
+    var data: [16]u8 align(8) = @splat(0);
+    // Claims 100 data words, but only one word follows the pointer.
+    writeWord(data[0..], 0, structPointer(0, 100, 0));
+
+    var segments = [_][]align(8) u8{data[0..]};
+    const context = readContext(segments[0..]);
+
+    try std.testing.expectError(error.OutOfBounds, capnp.StructReader.fromContext(context));
+}
+
+test "BUG: list pointer whose target exceeds the segment is rejected" {
+    var data: [16]u8 align(8) = @splat(0);
+    // 100 64-bit elements => 800 bytes, but the segment ends after the pointer.
+    writeWord(data[0..], 0, listPointer(0, 5, 100));
+
+    var segments = [_][]align(8) u8{data[0..]};
+    const context = readContext(segments[0..]);
+
+    try std.testing.expectError(error.OutOfBounds, capnp.ListReader(u64).fromContext(context));
+}
+
+test "BUG: pointer whose target is before the segment must be rejected" {
+    var data: [16]u8 align(8) = @splat(0);
+    // offset -2 means target = pointer + 1 - 2 = -1.
+    writeWord(data[0..], 0, structPointer(-2, 0, 0));
+
+    var segments = [_][]align(8) u8{data[0..]};
+    var context = readContext(segments[0..]);
+
+    try std.testing.expectError(error.InvalidPointer, context.readPtr());
+}
+
+test "BUG: far pointer with an out-of-range segment must be rejected" {
+    var data: [8]u8 align(8) = @splat(0);
+    writeWord(data[0..], 0, farPointer(7, 0, false));
+
+    var segments = [_][]align(8) u8{data[0..]};
+    const context = readContext(segments[0..]);
+
+    try std.testing.expectError(error.InvalidPointer, capnp.StructReader.fromContext(context));
+}
+
+test "BUG: single-far pointer must be resolved through its landing pad" {
+    var segment0: [8]u8 align(8) = @splat(0);
+    var segment1: [16]u8 align(8) = @splat(0);
+
+    writeWord(segment0[0..], 0, farPointer(1, 0, false));
+    // Landing pad in segment 1, word 0: struct pointer to word 1.
+    writeWord(segment1[0..], 0, structPointer(0, 1, 0));
+    writeWord(segment1[0..], 1, 0x1234_5678);
+
+    var segments = [_][]align(8) u8{ segment0[0..], segment1[0..] };
+    const context = readContext(segments[0..]);
+
+    const s = try capnp.StructReader.fromContext(context);
+    try testing.expectEqual(0x1234_5678, s.readIntField(u64, 0));
+}
+
+test "BUG: double-far pointer resolves to its content" {
+    var segment0: [8]u8 align(8) = @splat(0);
+    var segment1: [16]u8 align(8) = @splat(0);
+    var segment2: [8]u8 align(8) = @splat(0);
+
+    writeWord(segment0[0..], 0, farPointer(1, 0, true));
+    // Double-far landing pad: word 0 points at the content, word 1 is the tag.
+    writeWord(segment1[0..], 0, farPointer(2, 0, false));
+    writeWord(segment1[0..], 1, structPointer(0, 1, 0));
+    writeWord(segment2[0..], 0, 0xabcd_ef01);
+
+    var segments = [_][]align(8) u8{ segment0[0..], segment1[0..], segment2[0..] };
+    const context = readContext(segments[0..]);
+
+    const s = try capnp.StructReader.fromContext(context);
+    try testing.expectEqual(0xabcd_ef01, s.readIntField(u64, 0));
+}
+
+test "BUG: missing pointer field must read as a null pointer" {
+    var data: [16]u8 align(8) = @splat(0);
+    // Non-null struct with one data word but no pointer words. (An all-zero
+    // struct pointer word is the null pointer, so dataWords must be non-zero.)
+    writeWord(data[0..], 0, structPointer(0, 1, 0));
+    writeWord(data[0..], 1, 0xffff_ffff_ffff_ffff);
+
+    var segments = [_][]align(8) u8{data[0..]};
+    const s = try capnp.StructReader.fromContext(readContext(segments[0..]));
+
+    const list = try s.readPtrField(capnp.ListReader(u8), capnp.ListReader(u8).creator_trait, 0);
+    try testing.expectEqual(0, list.length);
+}
+
+test "BUG: composite list with a non-struct tag must be an error" {
+    var data: [32]u8 align(8) = @splat(0);
+    writeWord(data[0..], 0, structPointer(0, 0, 1));
+    // element size 7 == inline composite, one word of content, followed by
+    // the tag word at word 2.
+    writeWord(data[0..], 1, listPointer(0, 7, 1));
+    // word 2 is the tag word and is zero (null), not a struct pointer.
+
+    var segments = [_][]align(8) u8{data[0..]};
+    const s = try capnp.StructReader.fromContext(readContext(segments[0..]));
+
+    const ListT = capnp.CompositeListReader(Empty.Reader, Empty.reader_trait);
+    try std.testing.expectError(error.InvalidPointer, s.readPtrField(ListT, ListT.creator_trait, 0));
 }
