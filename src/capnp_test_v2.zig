@@ -209,3 +209,23 @@ const OneWord = struct {
         .reader_trait = reader_trait,
     };
 };
+
+test "regression: writeBoolField preserves sibling bits" {
+    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    defer store.deinit();
+
+    const root_ctx = store.root();
+    _ = root_ctx.writePtr(.{ .@"struct" = .{
+        .offset_words = 0,
+        .data_words = 1,
+        .ptr_words = 0,
+    } });
+
+    const value = try OneWord.Builder.fromBuildContext(root_ctx);
+    value.builder.context.writeBool(0, 0, true);
+    value.builder.context.writeBool(0, 1, true);
+    try testing.expectEqual(@as(u8, 0b11), value.builder.context.asReader().readInt(u8, 0));
+
+    value.builder.context.writeBool(0, 0, false);
+    try testing.expectEqual(@as(u8, 0b10), value.builder.context.asReader().readInt(u8, 0));
+}
