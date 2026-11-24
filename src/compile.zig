@@ -1663,7 +1663,7 @@ pub fn Refactor(comptime W: type) type {
 
             try ctx.writeIndent();
 
-            try ctx.writer.print("const {s}_segments = [_][]const u8{{\n", .{name});
+            try ctx.writer.print("const {s}_segments = [_][]align(8) const u8{{\n", .{name});
             ctx.indenter.inc();
             var offset = data_start;
             for (0..segment_count) |i| {
