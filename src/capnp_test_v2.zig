@@ -842,3 +842,107 @@ test "BUG: composite list with a non-struct tag must be an error" {
     const ListT = capnp.CompositeListReader(Empty.Reader, Empty.reader_trait);
     try std.testing.expectError(error.InvalidPointer, s.readPtrField(ListT, ListT.creator_trait, 0));
 }
+
+test "BUG: composite list behind a far pointer must not read as empty" {
+    // Three segments:
+    //   0: root far pointer -> holder struct
+    //   1: holder struct with one pointer field -> far pointer to the list
+    //   2: composite-list landing pad, tag word, and two elements
+    var segment0: [8]u8 align(8) = @splat(0);
+    var segment1: [16]u8 align(8) = @splat(0);
+    var segment2: [32]u8 align(8) = @splat(0);
+
+    writeWord(segment0[0..], 0, farPointer(1, 0, false));
+
+    // Landing pad for the root struct: content starts at segment 1, word 1.
+    writeWord(segment1[0..], 0, structPointer(0, 0, 1));
+    // The holder's single pointer field points at the list in segment 2.
+    writeWord(segment1[0..], 1, farPointer(2, 0, false));
+
+    // A single-far landing pad holds a normal pointer whose offset is relative
+    // to the landing pad itself, so it points at segment 2, word 1.
+    writeWord(segment2[0..], 0, listPointer(0, 7, 2));
+    // Inline-composite tag: two elements, each one data word, no pointer words.
+    writeWord(segment2[0..], 1, structPointer(2, 1, 0));
+    writeWord(segment2[0..], 2, 0x1111_2222_3333_4444);
+    writeWord(segment2[0..], 3, 0x5555_6666_7777_8888);
+
+    var segments = [_][]align(8) u8{ segment0[0..], segment1[0..], segment2[0..] };
+    const holder = try ItemListHolder.Reader.fromReadContext(readContext(segments[0..]));
+
+    // Sanity-check the fixture: the list really is behind a far pointer.
+    var field_context = holder.reader.context;
+    field_context.offset_words += holder.reader.data_words;
+    try testing.expectEqual(capnp.Ptr.Tag.inter_segment, field_context.readPtrRaw().tag());
+
+    const ListT = capnp.CompositeListReader(OneWord.Reader, OneWord.reader_trait);
+
+    // Generated getters turn any read error into a null list, which is how the
+    // composite list silently appears empty to callers.
+    const lenient = holder.getItems() catch ListT.fromNull(holder.reader.context);
+    try testing.expectEqual(@as(u29, 2), lenient.length);
+
+    // The runtime itself must resolve the far pointer and expose the elements.
+    const list = try holder.getItems();
+    try testing.expectEqual(@as(u29, 2), list.length);
+    try testing.expectEqual(0x1111_2222_3333_4444, list.get(0).getValue());
+    try testing.expectEqual(0x5555_6666_7777_8888, list.get(1).getValue());
+}
+
+test "BUG: double-far tag offset must be zero" {
+    var segment0: [8]u8 align(8) = @splat(0);
+    var segment1: [16]u8 align(8) = @splat(0);
+    var segment2: [8]u8 align(8) = @splat(0);
+
+    writeWord(segment0[0..], 0, farPointer(1, 0, true));
+    writeWord(segment1[0..], 0, farPointer(2, 0, false));
+    // Spec: the double-far tag's offset is always zero.
+    writeWord(segment1[0..], 1, structPointer(7, 1, 0));
+    writeWord(segment2[0..], 0, 0xabcd_ef01);
+
+    var segments = [_][]align(8) u8{ segment0[0..], segment1[0..], segment2[0..] };
+    const context = readContext(segments[0..]);
+
+    // Currently this succeeds; it should reject the pointer.
+    try testing.expectError(
+        capnp.Error.InvalidPointer,
+        capnp.StructReader.fromContext(context),
+    );
+}
+
+test "BUG: large double-far offset must not overflow u29" {
+    const offset: u29 = 1 << 26; // 512 MiB into segment 1
+    const seg1_len: usize = (@as(usize, offset) + 2) * 8;
+    const seg1 = try std.heap.page_allocator.alignedAlloc(u8, .@"8", seg1_len);
+    defer std.heap.page_allocator.free(seg1);
+
+    var seg0: [8]u8 align(8) = @splat(0);
+    var seg2: [8]u8 align(8) = @splat(0);
+
+    writeWord(seg0[0..], 0, farPointer(1, offset, true));
+    writeWord(seg1, @intCast(offset), farPointer(2, 0, false));
+    writeWord(seg1, @intCast(offset + 1), structPointer(0, 1, 0));
+    writeWord(seg2[0..], 0, 0x1234_5678);
+
+    var segments = [_][]align(8) u8{ seg0[0..], seg1, seg2[0..] };
+    const s = try capnp.StructReader.fromContext(readContext(segments[0..]));
+    try testing.expectEqual(@as(u64, 0x1234_5678), s.readIntField(u64, 0));
+}
+
+test "double-far pointer to a list resolves to its content" {
+    var segment0: [8]u8 align(8) = @splat(0);
+    var segment1: [16]u8 align(8) = @splat(0);
+    var segment2: [16]u8 align(8) = @splat(0);
+
+    writeWord(segment0[0..], 0, farPointer(1, 0, true));
+    writeWord(segment1[0..], 0, farPointer(2, 0, false));
+    writeWord(segment1[0..], 1, listPointer(0, 5, 2)); // two u64 elements
+    writeWord(segment2[0..], 0, 0x1111_2222_3333_4444);
+    writeWord(segment2[0..], 1, 0x5555_6666_7777_8888);
+
+    var segments = [_][]align(8) u8{ segment0[0..], segment1[0..], segment2[0..] };
+    const list = try capnp.ListReader(u64).fromContext(readContext(segments[0..]));
+    try testing.expectEqual(@as(u29, 2), list.length);
+    try testing.expectEqual(@as(u64, 0x1111_2222_3333_4444), list.get(0));
+    try testing.expectEqual(@as(u64, 0x5555_6666_7777_8888), list.get(1));
+}

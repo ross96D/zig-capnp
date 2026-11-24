@@ -790,7 +790,10 @@ pub const ReadContext = struct {
                     }
 
                     // Double-far: word 0 points at the content, word 1 is a tag.
-                    const far_content = Ptr.of_u64(ctx.segments.wordAt(far.segment, far.offset * 8));
+                    const far_content = Ptr.of_u64(ctx.segments.wordAt(
+                        far.segment,
+                        @as(u64, far.offset) * 8,
+                    ));
                     switch (far_content.tag()) {
                         .inter_segment => {
                             const target = far_content.inter_segment;
@@ -803,7 +806,11 @@ pub const ReadContext = struct {
                         else => return Error.InvalidPointer,
                     }
 
-                    tag = Ptr.of_u64(ctx.segments.wordAt(far.segment, (far.offset + 1) * 8));
+                    tag = Ptr.of_u64(ctx.segments.wordAt(far.segment, @as(u64, (far.offset + 1)) * 8));
+                    switch (tag.tag()) {
+                        .list, .@"struct" => if (tag.list.offset_words != 0) return Error.InvalidPointer,
+                        else => return Error.InvalidPointer,
+                    }
                 },
                 .@"struct" => {
                     const strct = raw.@"struct";
@@ -1190,9 +1197,9 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
         pub fn fromContext(context: ReadContext) Error!Self {
             const raw = context.readPtrRaw();
             if (raw.bits == 0) return fromNull(context);
-            if (raw.tag() != .list) return Error.TypeMismatch;
 
             var resolved = try context.readPtr();
+            if (resolved.ptr.tag() != .list) return Error.TypeMismatch;
 
             const tag_ptr = resolved.context.readPtrRaw();
             if (tag_ptr.bits == 0) return Error.InvalidPointer;
@@ -1264,7 +1271,7 @@ pub const SerializationError = error{
 pub const Serializer = struct {
     pub fn serialize(segments: *const Segments, buffer: []u8) SerializationError!usize {
         const size = segments.serializedSize();
-        if (size < buffer.len) {
+        if (size > buffer.len) {
             return SerializationError.NoSpaceLeft;
         }
         var segment_count: u32 = std.math.cast(u32, segments.items.len) orelse
@@ -1310,7 +1317,7 @@ pub const Deserializer = struct {
         const count = readSegmentCount(bytes);
         if (count > segments.len) return SerializationError.InvalidSegmentCount;
 
-        const header_bytes = std.mem.alignForward(usize, 4 * @as(usize, count), 8);
+        const header_bytes = std.mem.alignForward(usize, 4 * @as(usize, count) + 1, 8);
         if (bytes.len < header_bytes) return error.MessageEndsPrematurely;
 
         var start: usize = header_bytes;
