@@ -525,6 +525,87 @@ const Empty = struct {
     };
 };
 
+/// Generic-struct scaffold.
+///
+/// `Box(T)` has one pointer field, `value @0 :T`. The generic argument is
+/// described by a `BuilderCreatorTrait`, which carries the builder type,
+/// reader type, and reader trait. Generated generic structs will use the same
+/// contract.
+fn Box(comptime trait: anytype) type {
+    const result = capnp.AssertIsBuilderCreatorTrait(trait);
+    const B = result.builder;
+    const R = result.reader;
+    const child_reader_trait: capnp.ReaderCreatorTrait(R) = trait.reader_trait;
+
+    return struct {
+        pub const Reader = struct {
+            reader: capnp.StructReader,
+
+            pub fn fromStructReader(reader: capnp.StructReader) @This() {
+                return .{ .reader = reader };
+            }
+
+            pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!@This() {
+                return .{ .reader = try capnp.StructReader.fromContext(context) };
+            }
+
+            pub fn fromNull(context: capnp.ReadContext) @This() {
+                return .{ .reader = .{
+                    .context = context,
+                    .data_words = 0,
+                    .ptr_words = 0,
+                } };
+            }
+
+            pub fn value(self: @This()) capnp.Error!R {
+                return self.reader.readPtrField(R, child_reader_trait, 0);
+            }
+        };
+
+        pub const Builder = struct {
+            builder: capnp.StructBuilder,
+
+            pub fn fromStructBuilder(builder: capnp.StructBuilder) @This() {
+                return .{ .builder = builder };
+            }
+
+            pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
+                return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+            }
+
+            pub fn fromNull(context: capnp.BuildContext) @This() {
+                return .{ .builder = .{
+                    .context = context,
+                    .data_words = 0,
+                    .ptr_words = 0,
+                } };
+            }
+
+            pub fn value(self: @This()) B {
+                return self.builder.getOrInitPtrField(0, B, R, trait);
+            }
+        };
+
+        pub const reader_trait = capnp.ReaderCreatorTrait(Reader){
+            .from_context = Reader.fromReadContext,
+            .from_null = Reader.fromNull,
+            .from_struct_reader = Reader.fromStructReader,
+        };
+
+        pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
+            .from_null = Builder.fromNull,
+            .from_context = Builder.fromBuildContext,
+            .from_struct_builder = Builder.fromStructBuilder,
+            .ptr = capnp.Ptr{ .@"struct" = .{
+                .offset_words = 0,
+                .data_words = 0,
+                .ptr_words = 1,
+            } },
+            .reader_trait = reader_trait,
+        };
+    };
+}
+
 test "BUG: writeBoolField preserves sibling bits" {
     var store = capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
@@ -945,4 +1026,62 @@ test "double-far pointer to a list resolves to its content" {
     try testing.expectEqual(@as(u29, 2), list.length);
     try testing.expectEqual(@as(u64, 0x1111_2222_3333_4444), list.get(0));
     try testing.expectEqual(@as(u64, 0x5555_6666_7777_8888), list.get(1));
+}
+
+test "generic struct scaffold round-trip" {
+    const OneWordBox = Box(OneWord.builder_trait);
+
+    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    defer store.deinit();
+
+    var box = try store.rootStruct(
+        OneWordBox.Builder,
+        OneWordBox.Reader,
+        OneWordBox.builder_trait,
+    );
+    var item = box.value();
+    item.setValue(0xdead_beef);
+
+    const segments = store.asSegements();
+    const read_box = try segments.rootStruct(OneWordBox.Reader, OneWordBox.reader_trait);
+    const read_item = try read_box.value();
+
+    try testing.expectEqual(@as(u64, 0xdead_beef), read_item.getValue());
+}
+
+test "generic Text wrapper round-trip" {
+    const TextBox = Box(capnp.Text.builder_trait);
+
+    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    defer store.deinit();
+
+    var box = try store.rootStruct(TextBox.Builder, TextBox.Reader, TextBox.builder_trait);
+    var text = box.value();
+    try text.setText("hello");
+
+    const segments = store.asSegements();
+    const read_box = try segments.rootStruct(TextBox.Reader, TextBox.reader_trait);
+    const read_text = try read_box.value();
+
+    try testing.expectEqual(@as(u29, 6), read_text.length());
+    try testing.expectEqualStrings("hello", try read_text.string());
+}
+
+test "generic Data wrapper round-trip" {
+    const DataFrame = Box(capnp.Data.builder_trait);
+    const bytes = [_]u8{ 1, 2, 3, 4 };
+
+    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    defer store.deinit();
+
+    var box = try store.rootStruct(DataFrame.Builder, DataFrame.Reader, DataFrame.builder_trait);
+    var data = box.value();
+    try data.setData(&bytes);
+
+    const segments = store.asSegements();
+    const read_box = try segments.rootStruct(DataFrame.Reader, DataFrame.reader_trait);
+    const read_data = try read_box.value();
+
+    try testing.expectEqual(@as(u29, bytes.len), read_data.length());
+    try testing.expectEqualSlices(u8, &bytes, try read_data.data());
 }

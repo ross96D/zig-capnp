@@ -176,7 +176,7 @@ pub fn collectSourceInfo(
 pub fn Refactor(comptime W: type) type {
     return struct {
         const WriterType = W;
-        const E = W.Error || capnp.Error || std.mem.Allocator.Error || error{ NodeNotFound, UnknownImport };
+        const E = W.Error || capnp.Error || std.mem.Allocator.Error || error{ NodeNotFound, UnknownImport, UnsupportedGenericBinding };
         const Self = @This();
 
         pub const Indenter = struct {
@@ -449,27 +449,41 @@ pub fn Refactor(comptime W: type) type {
             return parameters.length != 0;
         }
 
-        fn writeTypeDescriptor(ctx: *WriteContext, typ: schema.Type.Reader) E!void {
+        /// Emit a `BuilderCreatorTrait` value for a generic argument.
+        ///
+        /// Generic parameters are now trait values rather than descriptor
+        /// types, so an instantiation like `Box(Item)` becomes
+        /// `Box(Item.builder_trait)`.
+        fn writeBuilderTraitExpr(ctx: *WriteContext, typ: schema.Type.Reader) E!void {
             switch (typ.which()) {
-                .text => try ctx.writer.writeAll("capnp.Text"),
-                .data => try ctx.writer.writeAll("capnp.Data"),
+                .text => {
+                    try ctx.writer.writeAll("capnp.Text.builder_trait");
+                },
+                .data => {
+                    try ctx.writer.writeAll("capnp.Data.builder_trait");
+                },
                 .anyPointer => {
                     if (try typeParameterName(ctx, typ)) |name| {
                         defer ctx.allocator.free(name);
-                        try ctx.writer.writeAll(name);
+                        // The outer generic's parameter is already a trait value.
+                        try writeReplaceKeyword(name, ctx.writer);
                     } else {
-                        try ctx.writer.writeAll("capnp.AnyPointer");
+                        try ctx.writer.writeAll("capnp.AnyPointerBuilder.creator_trait");
                     }
                 },
-                .interface => try ctx.writer.writeAll("capnp.Interface"),
-                .@"struct" => {
-                    try ctx.writer.writeAll("capnp.StructType(");
-                    try writeType(ctx, typ, .base, false, false);
-                    try ctx.writer.writeAll(", ");
-                    try writeType(ctx, typ, .base, false, false);
-                    try ctx.writer.writeAll(".builder_trait)");
+                .interface => {
+                    // Interfaces are AnyPointers on the wire.
+                    try ctx.writer.writeAll("capnp.AnyPointerBuilder.creator_trait");
                 },
-                else => try ctx.writer.writeAll("capnp.AnyPointer"),
+                .@"struct" => {
+                    try writeType(ctx, typ, .base, false, false);
+                    try ctx.writer.writeAll(".builder_trait");
+                },
+                .list => {
+                    try writeType(ctx, typ, .builder_getter, false, false);
+                    try ctx.writer.writeAll(".creator_trait");
+                },
+                else => return error.UnsupportedGenericBinding,
             }
         }
 
@@ -501,13 +515,13 @@ pub fn Refactor(comptime W: type) type {
                         const binding = bound.get(@intCast(i));
                         if (binding.which() == .type) {
                             if (try binding.type()) |argument| {
-                                try writeTypeDescriptor(ctx, argument);
+                                try writeBuilderTraitExpr(ctx, argument);
                                 wrote = true;
                             }
                         }
                     }
                 }
-                if (!wrote) try ctx.writer.writeAll("capnp.AnyPointer");
+                if (!wrote) try ctx.writer.writeAll("capnp.AnyPointerBuilder.creator_trait");
             }
 
             try ctx.writer.writeByte(')');
@@ -595,7 +609,7 @@ pub fn Refactor(comptime W: type) type {
                 .anyPointer => {
                     if (try typeParameterName(ctx, reader)) |name| {
                         defer ctx.allocator.free(name);
-                        try ctx.writer.writeAll(name);
+                        try writeReplaceKeyword(name, ctx.writer);
                         try ctx.writer.writeAll(switch (gt) {
                             .base => "",
                             .reader_getter => ".Reader",
@@ -1315,10 +1329,21 @@ pub fn Refactor(comptime W: type) type {
                             defer ctx.allocator.free(parameter_name);
                             try ctx.writer.writeAll("comptime ");
                             try writeReplaceKeyword(parameter_name, ctx.writer);
-                            try ctx.writer.writeAll(": type");
+                            try ctx.writer.writeAll(": anytype");
                         }
                         try ctx.writer.writeAll(") type {\n");
                         ctx.indenter.inc();
+
+                        for (0..parameters.length) |i| {
+                            const parameter_name = try sanitizeName(ctx.allocator, try parameters.get(@intCast(i)).name());
+                            defer ctx.allocator.free(parameter_name);
+                            try ctx.writeIndent();
+                            try ctx.writer.writeAll("_ = capnp.AssertIsBuilderCreatorTrait(");
+                            try writeReplaceKeyword(parameter_name, ctx.writer);
+                            try ctx.writer.writeAll(");\n");
+                        }
+                        try ctx.writer.writeByte('\n');
+
                         try ctx.writeIndent();
                         try ctx.writer.writeAll("return struct {\n");
                         ctx.indenter.inc();
@@ -1476,7 +1501,7 @@ pub fn Refactor(comptime W: type) type {
                     try ctx.writer.writeAll("}\n\n");
 
                     try ctx.writeIndent();
-                    try ctx.writer.writeAll("pub fn fromBuildContext(capnp_context: capnp.BuildContext) @This() {\n");
+                    try ctx.writer.writeAll("pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {\n");
                     ctx.indenter.inc();
                     try ctx.writeIndent();
                     try ctx.writer.writeAll("return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };\n");
@@ -1761,7 +1786,16 @@ pub fn Refactor(comptime W: type) type {
                     try writeType(ctx, t, .reader_getter, false, false);
                     try ctx.writer.writeAll(".creator_trait");
                 },
-                .anyPointer, .interface => try ctx.writer.writeAll("capnp.AnyPointerReader.creator_trait"),
+                .anyPointer => {
+                    if (try typeParameterName(ctx, t)) |name| {
+                        defer ctx.allocator.free(name);
+                        try writeReplaceKeyword(name, ctx.writer);
+                        try ctx.writer.writeAll(".reader_trait");
+                    } else {
+                        try ctx.writer.writeAll("capnp.AnyPointerReader.creator_trait");
+                    }
+                },
+                .interface => try ctx.writer.writeAll("capnp.AnyPointerReader.creator_trait"),
                 else => try ctx.writer.writeAll("capnp.AnyPointerReader.creator_trait"),
             }
         }
@@ -1776,14 +1810,31 @@ pub fn Refactor(comptime W: type) type {
                     try writeType(ctx, t, .builder_getter, false, false);
                     try ctx.writer.writeAll(".creator_trait");
                 },
-                .anyPointer, .interface => try ctx.writer.writeAll("capnp.AnyPointerBuilder.creator_trait"),
+                .anyPointer => {
+                    if (try typeParameterName(ctx, t)) |name| {
+                        defer ctx.allocator.free(name);
+                        try writeReplaceKeyword(name, ctx.writer);
+                    } else {
+                        try ctx.writer.writeAll("capnp.AnyPointerBuilder.creator_trait");
+                    }
+                },
+                .interface => try ctx.writer.writeAll("capnp.AnyPointerBuilder.creator_trait"),
                 else => try ctx.writer.writeAll("capnp.AnyPointerBuilder.creator_trait"),
             }
         }
 
         fn writePointerReaderTypeForBuilder(ctx: *WriteContext, t: schema.Type.Reader) E!void {
             switch (t.which()) {
-                .anyPointer, .interface => try ctx.writer.writeAll("capnp.AnyPointerReader"),
+                .anyPointer => {
+                    if (try typeParameterName(ctx, t)) |name| {
+                        defer ctx.allocator.free(name);
+                        try writeReplaceKeyword(name, ctx.writer);
+                        try ctx.writer.writeAll(".Reader");
+                    } else {
+                        try ctx.writer.writeAll("capnp.AnyPointerReader");
+                    }
+                },
+                .interface => try ctx.writer.writeAll("capnp.AnyPointerReader"),
                 else => try writeType(ctx, t, .reader_getter, false, false),
             }
         }
@@ -1876,9 +1927,19 @@ pub fn Refactor(comptime W: type) type {
                                 if (try typeParameterName(ctx, t)) |name| {
                                     defer ctx.allocator.free(name);
                                     if (gt == .builder) {
-                                        try ctx.writer.print("return try {s}.buildField(self.builder, {d});\n", .{ name, slot.offset() });
+                                        try ctx.writer.print("return self.builder.getOrInitPtrField({d}, ", .{slot.offset()});
+                                        try writeReplaceKeyword(name, ctx.writer);
+                                        try ctx.writer.writeAll(".Builder, ");
+                                        try writeReplaceKeyword(name, ctx.writer);
+                                        try ctx.writer.writeAll(".Reader, ");
+                                        try writeReplaceKeyword(name, ctx.writer);
+                                        try ctx.writer.writeAll(");\n");
                                     } else {
-                                        try ctx.writer.print("return try {s}.readField(self.reader, {d});\n", .{ name, slot.offset() });
+                                        try ctx.writer.writeAll("return self.reader.readPtrField(");
+                                        try writeReplaceKeyword(name, ctx.writer);
+                                        try ctx.writer.writeAll(".Reader, ");
+                                        try writeReplaceKeyword(name, ctx.writer);
+                                        try ctx.writer.print(".reader_trait, {d});\n", .{slot.offset()});
                                     }
                                     try ctx.closeGetter();
                                     return;
@@ -2056,6 +2117,31 @@ pub fn Refactor(comptime W: type) type {
                         },
 
                         .@"struct", .list, .anyPointer, .interface => {
+                            if (t.which() == .anyPointer) {
+                                if (try typeParameterName(ctx, t)) |name| {
+                                    defer ctx.allocator.free(name);
+
+                                    try ctx.writeIndent();
+                                    try ctx.writer.print("pub fn set{f}(self: @This()) ", .{capitalized(try field.name())});
+                                    try writeReplaceKeyword(name, ctx.writer);
+                                    try ctx.writer.writeAll(".Builder {\n");
+                                    ctx.indenter.inc();
+                                    try writeDiscriminant(ctx, discriminant_offset, field);
+                                    try ctx.writeIndent();
+                                    try ctx.writer.print("return self.builder.getOrInitPtrField({d}, ", .{slot.offset()});
+                                    try writeReplaceKeyword(name, ctx.writer);
+                                    try ctx.writer.writeAll(".Builder, ");
+                                    try writeReplaceKeyword(name, ctx.writer);
+                                    try ctx.writer.writeAll(".Reader, ");
+                                    try writeReplaceKeyword(name, ctx.writer);
+                                    try ctx.writer.writeAll(");\n");
+                                    ctx.indenter.dec();
+                                    try ctx.writeIndent();
+                                    try ctx.writer.writeAll("}\n");
+                                    return;
+                                }
+                            }
+
                             try ctx.writeIndent();
                             try ctx.writer.print("pub fn set{f}(self: @This()) ", .{capitalized(try field.name())});
                             if (t.which() == .@"struct") {
@@ -2453,4 +2539,25 @@ test "doc comments" {
         @as(usize, 3),
         std.mem.count(u8, union_code, "/// Documentation for the int32 union field."),
     );
+}
+
+test "generics emit builder-creator traits" {
+    const code = try generateRequestForTest(
+        std.testing.allocator,
+        "capnp-tests/codegen-request/13_generics.request.bin",
+    );
+    defer std.testing.allocator.free(code);
+
+    try std.testing.expect(std.mem.indexOf(u8, code, "pub fn Box(comptime T: anytype) type") != null);
+    try std.testing.expect(std.mem.indexOf(u8, code, "_ = capnp.AssertIsBuilderCreatorTrait(T);") != null);
+    try std.testing.expect(std.mem.indexOf(u8, code, "Box(_Root.Item.builder_trait)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, code, "Box(capnp.Text.builder_trait)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, code, "readPtrField(T.Reader, T.reader_trait, 0)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, code, "getOrInitPtrField(0, T.Builder, T.Reader, T)") != null);
+
+    // The v1 descriptor wrappers and the raw byte-list trait must not be emitted.
+    try std.testing.expect(std.mem.indexOf(u8, code, "capnp.StructType") == null);
+    try std.testing.expect(std.mem.indexOf(u8, code, "capnp.ListBuilder(u8).creator_trait") == null);
+    try std.testing.expect(std.mem.indexOf(u8, code, ".readField") == null);
+    try std.testing.expect(std.mem.indexOf(u8, code, ".buildField") == null);
 }

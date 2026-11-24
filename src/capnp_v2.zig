@@ -459,12 +459,8 @@ pub const StructBuilder = struct {
         var ctx = self.context;
         ctx.offset_words += self.data_words + ptr_no;
 
-        var list = ListBuilder(u8).fromContext(ctx);
-        const len = std.math.cast(u29, value.len + 1) orelse return Error.OutOfBounds;
-        list.init(len);
-
-        for (value, 0..) |byte, i| list.set(@intCast(i), byte);
-        list.set(@intCast(value.len), 0);
+        var text = Text.Builder{ .list = ListBuilder(u8).fromContext(ctx) };
+        try text.setText(value);
     }
 
     pub fn writeDataField(self: *const StructBuilder, ptr_no: u16, value: []const u8) Error!void {
@@ -473,11 +469,8 @@ pub const StructBuilder = struct {
         var ctx = self.context;
         ctx.offset_words += self.data_words + ptr_no;
 
-        var list = ListBuilder(u8).fromContext(ctx);
-        const len = std.math.cast(u29, value.len) orelse return Error.OutOfBounds;
-        list.init(len);
-
-        for (value, 0..) |byte, i| list.set(@intCast(i), byte);
+        var data = Data.Builder{ .list = ListBuilder(u8).fromContext(ctx) };
+        try data.setData(value);
     }
 
     pub fn getOrInitPtrField(
@@ -961,6 +954,34 @@ pub fn ReaderCreatorTrait(T: type) type {
     };
 }
 
+const Tuple = struct {
+    reader: type,
+    builder: type,
+};
+pub fn AssertIsBuilderCreatorTrait(trait: anytype) Tuple {
+    const Type = @TypeOf(trait);
+    const name = @typeName(Type);
+    const info = @typeInfo(Type);
+    const message = "Type " ++ name ++ " != BuilderCreatorTrait";
+    if (info != .@"struct") @compileError(message);
+    const strct = info.@"struct";
+
+    const expected_strct = @typeInfo(@TypeOf(AnyPointerBuilder.creator_trait)).@"struct";
+    const expected_field_names = expected_strct.field_names;
+
+    if (expected_field_names.len != strct.field_names.len) {
+        @compileError(message);
+    }
+
+    for (expected_field_names, 0..) |expected, i| {
+        if (!std.mem.eql(u8, expected, strct.field_names[i])) {
+            @compileError(message ++ "\n  field name expected " ++ expected ++ " got: " ++ strct.field_names[i]);
+        }
+    }
+
+    return .{ .reader = trait.Reader, .builder = trait.Builder };
+}
+
 pub fn BuilderCreatorTrait(T: type, ReaderT: type) type {
     return struct {
         from_null: fn (BuildContext) T,
@@ -973,6 +994,7 @@ pub fn BuilderCreatorTrait(T: type, ReaderT: type) type {
         ptr: Ptr = Ptr.of_u64(0),
 
         Reader: type = ReaderT,
+        Builder: type = T,
         reader_trait: ReaderCreatorTrait(ReaderT),
     };
 }
@@ -1175,6 +1197,168 @@ pub fn ListReader(comptime T: type) type {
         }
     };
 }
+
+/// Typed wrapper around a byte list used for Cap'n Proto Text.
+///
+/// `Reader.string()` validates and strips the trailing NUL. `Builder.setText`
+/// handles the terminator; `init`/`set` remain available for low-level use and
+/// treat the length as including the terminator.
+pub const Text = struct {
+    pub const Reader = struct {
+        list: ListReader(u8),
+
+        pub fn fromNull(context: ReadContext) Reader {
+            return .{ .list = ListReader(u8).fromNull(context) };
+        }
+
+        pub fn fromContext(context: ReadContext) Error!Reader {
+            return .{ .list = try ListReader(u8).fromContext(context) };
+        }
+
+        pub fn length(self: Reader) u29 {
+            return self.list.length;
+        }
+
+        pub fn get(self: Reader, index: u32) u8 {
+            return self.list.get(index);
+        }
+
+        pub fn string(self: Reader) Error![:0]const u8 {
+            return self.list.string();
+        }
+    };
+
+    pub const Builder = struct {
+        list: ListBuilder(u8),
+
+        pub fn fromNull(context: BuildContext) Builder {
+            return .{ .list = ListBuilder(u8).fromNull(context) };
+        }
+
+        pub fn fromContext(context: BuildContext) Error!Builder {
+            return .{ .list = try ListBuilder(u8).fromContext(context) };
+        }
+
+        pub fn init(self: *Builder, length: u29) void {
+            self.list.init(length);
+        }
+
+        pub fn get(self: Builder, index: u32) u8 {
+            const reader = self.list.asReader();
+            return reader.get(index);
+        }
+
+        pub fn set(self: *Builder, index: u32, value: u8) void {
+            self.list.set(index, value);
+        }
+
+        pub fn asReader(self: Builder) Reader {
+            return .{ .list = self.list.asReader() };
+        }
+
+        /// Writes `value` plus the required trailing NUL.
+        pub fn setText(self: *Builder, value: []const u8) Error!void {
+            const len = std.math.cast(u29, value.len) orelse return Error.OutOfBounds;
+            const text_len = std.math.add(u29, len, 1) catch return Error.OutOfBounds;
+
+            self.list.init(text_len);
+            for (value, 0..) |byte, i| {
+                self.list.set(@intCast(i), byte);
+            }
+            self.list.set(@intCast(value.len), 0);
+        }
+    };
+
+    pub const reader_trait = ReaderCreatorTrait(Reader){
+        .from_context = Reader.fromContext,
+        .from_null = Reader.fromNull,
+    };
+
+    pub const builder_trait = BuilderCreatorTrait(Builder, Reader){
+        .from_null = Builder.fromNull,
+        .from_context = Builder.fromContext,
+        .reader_trait = reader_trait,
+    };
+};
+
+/// Typed wrapper around a byte list used for Cap'n Proto Data.
+///
+/// Unlike `Text`, data is not NUL-terminated. `Builder.setData` copies raw
+/// bytes; `init`/`set` remain available for low-level use.
+pub const Data = struct {
+    pub const Reader = struct {
+        list: ListReader(u8),
+
+        pub fn fromNull(context: ReadContext) Reader {
+            return .{ .list = ListReader(u8).fromNull(context) };
+        }
+
+        pub fn fromContext(context: ReadContext) Error!Reader {
+            return .{ .list = try ListReader(u8).fromContext(context) };
+        }
+
+        pub fn length(self: Reader) u29 {
+            return self.list.length;
+        }
+
+        pub fn get(self: Reader, index: u32) u8 {
+            return self.list.get(index);
+        }
+
+        pub fn data(self: Reader) Error![]const u8 {
+            return self.list.data();
+        }
+    };
+
+    pub const Builder = struct {
+        list: ListBuilder(u8),
+
+        pub fn fromNull(context: BuildContext) Builder {
+            return .{ .list = ListBuilder(u8).fromNull(context) };
+        }
+
+        pub fn fromContext(context: BuildContext) Error!Builder {
+            return .{ .list = try ListBuilder(u8).fromContext(context) };
+        }
+
+        pub fn init(self: *Builder, length: u29) void {
+            self.list.init(length);
+        }
+
+        pub fn get(self: Builder, index: u32) u8 {
+            const reader = self.list.asReader();
+            return reader.get(index);
+        }
+
+        pub fn set(self: *Builder, index: u32, value: u8) void {
+            self.list.set(index, value);
+        }
+
+        pub fn asReader(self: Builder) Reader {
+            return .{ .list = self.list.asReader() };
+        }
+
+        pub fn setData(self: *Builder, value: []const u8) Error!void {
+            const len = std.math.cast(u29, value.len) orelse return Error.OutOfBounds;
+
+            self.list.init(len);
+            for (value, 0..) |byte, i| {
+                self.list.set(@intCast(i), byte);
+            }
+        }
+    };
+
+    pub const reader_trait = ReaderCreatorTrait(Reader){
+        .from_context = Reader.fromContext,
+        .from_null = Reader.fromNull,
+    };
+
+    pub const builder_trait = BuilderCreatorTrait(Builder, Reader){
+        .from_null = Builder.fromNull,
+        .from_context = Builder.fromContext,
+        .reader_trait = reader_trait,
+    };
+};
 
 pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
     return struct {
