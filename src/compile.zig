@@ -1627,12 +1627,92 @@ pub fn Refactor(comptime W: type) type {
             source: capnp.AnyPointerReader,
             doc: ?[]const u8,
         ) E!void {
-            _ = ctx;
-            _ = name;
-            _ = typ;
-            _ = source;
-            _ = doc;
-            @panic("static pointer const generation is not implemented for capnp_v2 yet");
+            var store = capnp.SegmentStore.init(ctx.allocator, 65536);
+            defer store.deinit();
+
+            const anyptr = store.rootStruct(
+                capnp.AnyPointerBuilder,
+                capnp.AnyPointerReader,
+                capnp.AnyPointerBuilder.creator_trait,
+            ) catch @panic("TODO?");
+            try anyptr.copyFrom(source);
+
+            const size = store.serializedSize();
+            const bytes = try ctx.allocator.alignedAlloc(u8, .@"8", size);
+            defer ctx.allocator.free(bytes);
+
+            _ = capnp.Serializer.serialize(&store.asSegements(), bytes) catch unreachable;
+            const segment_count = store.asSegements().items.len;
+            const data_start = std.mem.alignForward(usize, 4 + 4 * segment_count, 8);
+
+            try ctx.writeIndent();
+            try ctx.writer.print("const {s}_bytes align(8) = [_]u8 {{\n", .{name});
+            ctx.indenter.inc();
+            try ctx.writeIndent();
+            for (bytes, 0..) |byte, i| {
+                if (i != 0 and i % 16 == 0) {
+                    try ctx.writer.writeAll("\n");
+                    try ctx.writeIndent();
+                }
+                try ctx.writer.print("0x{x:0>2}, ", .{byte});
+            }
+            try ctx.writer.writeAll("\n");
+            ctx.indenter.dec();
+            try ctx.writeIndent();
+            try ctx.writer.writeAll("};\n\n");
+
+            try ctx.writeIndent();
+
+            try ctx.writer.print("const {s}_segments = [_][]const u8{{\n", .{name});
+            ctx.indenter.inc();
+            var offset = data_start;
+            for (0..segment_count) |i| {
+                const segment_bytes = std.math.mul(
+                    usize,
+                    std.mem.readInt(u32, bytes[4 + i * 4 ..][0..4], .little),
+                    8,
+                ) catch @panic("unreachable");
+                try ctx.writeIndent();
+                try ctx.writer.print("{s}_bytes[{d}..][0..{d}],\n", .{ name, offset, segment_bytes });
+                offset += segment_bytes;
+            }
+            ctx.indenter.dec();
+            try ctx.writeIndent();
+            try ctx.writer.writeAll("};\n\n");
+
+            _ = try ctx.writeDocComment("///", doc);
+
+            try ctx.writeIndent();
+            try ctx.writer.writeAll("pub fn ");
+            try writeReplaceKeyword(name, ctx.writer);
+            try ctx.writer.writeAll("() ");
+            try writeType(ctx, typ, .reader_getter, false, false);
+            try ctx.writer.writeAll(" {\n");
+            ctx.indenter.inc();
+            try ctx.writeIndent();
+            try ctx.writer.print("const segms = capnp.Segments{{ .items = &{s}_segments }};\n", .{name});
+            {
+                try ctx.writeIndent();
+                try ctx.writer.writeAll("return segms.rootStruct(");
+                try writeType(ctx, typ, .reader_getter, false, false);
+                try ctx.writer.writeAll(", ");
+                try writeType(ctx, typ, .base, false, false);
+                try ctx.writer.writeAll(".reader_trait) catch unreachable;\n");
+            }
+
+            ctx.indenter.dec();
+            try ctx.writeIndent();
+            try ctx.writer.writeAll("}\n\n");
+
+            try ctx.writeIndent();
+            try ctx.writer.print("pub fn {s}Message() []const u8 {{\n", .{name});
+
+            ctx.indenter.inc();
+            try ctx.writeIndent();
+            try ctx.writer.print("return &{s}_bytes;\n", .{name});
+            ctx.indenter.dec();
+            try ctx.writeIndent();
+            try ctx.writer.writeAll("}\n");
         }
 
         fn writeConstValue(ctx: *WriteContext, typ: schema.Type.Reader, value: schema.Value.Reader) E!void {
