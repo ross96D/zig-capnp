@@ -840,7 +840,7 @@ pub const AnyPointerListBuilder = struct {
     pub fn init(self: *AnyPointerListBuilder, length: u29) void {
         if (!self.isNull()) @panic(@typeName(@This()) ++ " already initialized");
 
-        _ = self.ptr.writePtr(.{ .list = .{
+        _ = self.context.writePtr(.{ .list = .{
             .element_size = 6,
             .elements_or_words = length,
             .offset_words = 0,
@@ -850,13 +850,13 @@ pub const AnyPointerListBuilder = struct {
     }
 
     pub fn get(self: *const AnyPointerListBuilder, index: u32) AnyPointerBuilder {
-        var context = self.content;
+        var context = self.content();
         context.offset_words += index;
         return AnyPointerBuilder.fromContext(context) catch unreachable;
     }
 
     pub fn asReader(self: *const AnyPointerListBuilder) AnyPointerListReader {
-        return .{ .context = self.content.asReader(), .length = self.length };
+        return .{ .context = self.content().asReader(), .length = self.length };
     }
 
     pub fn isNull(self: *const AnyPointerListBuilder) bool {
@@ -1525,7 +1525,11 @@ pub const Data = struct {
         pub fn setData(self: *Builder, value: []const u8) Error!void {
             const len = std.math.cast(u29, value.len) orelse return Error.OutOfBounds;
 
-            self.list.init(len);
+            if (self.list.isNull()) {
+                self.list.init(len);
+            } else if (self.list.length != value.len) {
+                return Error.OutOfBounds;
+            }
             for (value, 0..) |byte, i| {
                 self.list.set(@intCast(i), byte);
             }

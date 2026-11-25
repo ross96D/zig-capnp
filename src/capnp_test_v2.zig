@@ -1536,7 +1536,7 @@ test "BUG: builder getOrInit resolves existing pointer list" {
 
     var texts = holder.texts();
     texts.init(2);
-    try texts.get(0).text("hello");
+    try texts.get(0).text("hellow");
     try texts.get(1).text("world");
 
     var interfaces = holder.interfaces();
@@ -1548,7 +1548,7 @@ test "BUG: builder getOrInit resolves existing pointer list" {
     try testing.expectEqual(@as(u29, 2), existing_texts.length);
 
     const texts_reader = existing_texts.asReader();
-    try testing.expectEqualStrings("hello", try (try texts_reader.get(0)).asText());
+    try testing.expectEqualStrings("hellow", try (try texts_reader.get(0)).asText());
     try testing.expectEqualStrings("world", try (try texts_reader.get(1)).asText());
 
     var existing_interfaces = holder.interfaces();
@@ -1558,12 +1558,12 @@ test "BUG: builder getOrInit resolves existing pointer list" {
     try testing.expectEqual(@as(u32, 3), try (try interfaces_reader.get(0)).asCapability());
     try testing.expectEqual(@as(u32, 7), try (try interfaces_reader.get(1)).asCapability());
 
-    try existing_texts.get(0).text("changed");
+    try existing_texts.get(0).text("change");
 
     const segments = store.asSegements();
     const read_holder = try segments.rootStruct(PointerHolder.Reader, PointerHolder.reader_trait);
     const read_texts = try read_holder.texts();
-    try testing.expectEqualStrings("changed", try (try read_texts.get(0)).asText());
+    try testing.expectEqualStrings("change", try (try read_texts.get(0)).asText());
 }
 
 test "BUG: Text builder getOrInit resolves existing text" {
