@@ -460,7 +460,7 @@ pub const StructBuilder = struct {
         ctx.offset_words += self.data_words + ptr_no;
 
         var text = Text.Builder{ .list = try ListBuilder(u8).fromContext(ctx) };
-        try text.setText(value);
+        try text.text(value);
     }
 
     pub fn writeDataField(self: *const StructBuilder, ptr_no: u16, value: []const u8) Error!void {
@@ -507,22 +507,31 @@ pub fn ListBuilder(T: type) type {
             .ptr = Ptr.of_u64(0),
         };
 
-        ptr: BuildContext,
         content: BuildContext,
         length: u29,
 
         pub fn fromNull(context: BuildContext) Self {
-            return .{ .ptr = context, .content = context, .length = 0 };
+            return .{ .content = context, .length = 0 };
         }
 
         pub fn fromContext(context: BuildContext) Error!Self {
-            return .{ .ptr = context, .content = context, .length = 0 };
+            const resolved = try context.asReader().readPtr();
+            if (resolved.ptr.bits == 0) return fromNull(context);
+            if (resolved.ptr.tag() != .list) return Error.TypeMismatch;
+            if (resolved.ptr.list.element_size != element_size) {
+                return Error.TypeMismatch;
+            }
+
+            return .{
+                .content = resolved.context.toBuild(context.store),
+                .length = resolved.ptr.list.elements_or_words,
+            };
         }
 
         pub fn init(self: *Self, length: u29) void {
-            if (self.ptr.asReader().readPtrRaw().bits != 0) @panic("TODO: already initialized");
+            if (self.length > 0) @panic(@typeName(Self) ++ " already initialized");
 
-            self.content = self.ptr.writePtr(.{ .list = .{
+            self.content = self.content.writePtr(.{ .list = .{
                 .element_size = element_size,
                 .elements_or_words = length,
                 .offset_words = 0,
@@ -566,24 +575,34 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
             .ptr = Ptr.of_u64(0),
         };
 
-        ptr: BuildContext,
         content: BuildContext,
-        length: u29,
+        length: u32,
 
         pub fn fromNull(context: BuildContext) Self {
-            return .{ .ptr = context, .content = context, .length = 0 };
+            return .{ .content = context, .length = 0 };
         }
 
         pub fn fromContext(context: BuildContext) Error!Self {
-            return .{ .ptr = context, .content = context, .length = 0 };
+            var resolved = try context.asReader().readPtr();
+            if (resolved.ptr.bits == 0) return fromNull(context);
+            if (resolved.ptr.tag() != .list) return Error.TypeMismatch;
+            if (resolved.ptr.list.element_size != 7) {
+                return Error.TypeMismatch;
+            }
+
+            const tag = resolved.context.readPtrRaw();
+            const len: u32 = @intCast(tag.@"struct".offset_words);
+            resolved.context.offset_words += 1;
+
+            return .{ .content = resolved.context.toBuild(context.store), .length = len };
         }
 
         pub fn init(self: *Self, length: u29) void {
-            if (self.ptr.asReader().readPtrRaw().bits != 0) @panic("TODO: already initialized");
+            if (self.length > 0) @panic(@typeName(Self) ++ " already initialized");
 
             const strct = trait.ptr.@"struct";
 
-            self.content = self.ptr.writePtr(.{ .list = .{
+            self.content = self.content.writePtr(.{ .list = .{
                 .element_size = 7,
                 .elements_or_words = (strct.data_words + strct.ptr_words) * length,
                 .offset_words = 0,
@@ -611,7 +630,7 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
             });
         }
 
-        pub fn asReader(self: *const Self) CompositeListReader(T, trait.reader_trait) {
+        pub fn asReader(self: *const Self) CompositeListReader(ReaderT, trait.reader_trait) {
             return .{
                 .context = self.content.asReader(),
                 .length = self.length,
@@ -659,7 +678,7 @@ pub const AnyPointerBuilder = struct {
 
     pub fn text(self: AnyPointerBuilder, value: []const u8) Error!void {
         var text_ = Text.Builder{ .list = self.list(u8) };
-        try text_.setText(value);
+        try text_.text(value);
     }
 
     pub fn data(self: AnyPointerBuilder, value: []const u8) Error!void {
@@ -821,6 +840,14 @@ pub const ReadContext = struct {
         };
     }
 
+    pub fn toBuild(self: *const ReadContext, store: *SegmentStore) BuildContext {
+        return .{
+            .store = store,
+            .segment = self.segment,
+            .offset_words = self.offset_words,
+        };
+    }
+
     pub fn readPtrRaw(self: *const ReadContext) Ptr {
         return Ptr.of_u64(self.segments.wordAt(self.segment, self.offset_words * 8));
     }
@@ -936,7 +963,7 @@ pub const ReadContext = struct {
 
                     const size_in_bits: u8 = switch (ls.element_size) {
                         0 => 0,
-                        1 => 0,
+                        1 => 1,
                         2 => 8,
                         3 => 16,
                         4 => 32,
@@ -1371,7 +1398,7 @@ pub const Text = struct {
         }
 
         /// Writes `value` plus the required trailing NUL.
-        pub fn setText(self: *Builder, value: []const u8) Error!void {
+        pub fn text(self: *Builder, value: []const u8) Error!void {
             const len = std.math.cast(u29, value.len) orelse return Error.OutOfBounds;
             const text_len = std.math.add(u29, len, 1) catch return Error.OutOfBounds;
 
@@ -1483,7 +1510,7 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
         };
 
         context: ReadContext,
-        length: u29,
+        length: u32,
 
         data_words: u16,
         ptr_words: u16,
@@ -1498,6 +1525,7 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
 
             var resolved = try context.readPtr();
             if (resolved.ptr.tag() != .list) return Error.TypeMismatch;
+            if (resolved.ptr.list.element_size != 7) return Error.TypeMismatch;
 
             const tag_ptr = resolved.context.readPtrRaw();
             if (tag_ptr.bits == 0) return Error.InvalidPointer;
@@ -1515,8 +1543,6 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
         }
 
         pub fn get(self: *const Self, idx: u32) T {
-            std.debug.assert(idx < self.length);
-
             var context = self.context;
             const struct_size_in_words: u32 = self.data_words + self.ptr_words;
             context.offset_words += struct_size_in_words * idx;
