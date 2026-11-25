@@ -460,7 +460,6 @@ pub const StructBuilder = struct {
         ctx.offset_words += self.data_words + ptr_no;
 
         var text = Text.Builder{ .list = try ListBuilder(u8).fromContext(ctx) };
-        // if (text.list.)
         try text.text(value);
     }
 
@@ -534,7 +533,7 @@ pub fn ListBuilder(T: type) type {
             };
         }
 
-        pub fn init(self: *Self, length: u29) void {
+        pub fn init(self: *Self, length: u29) !void {
             if (!self.isNull()) @panic(@typeName(Self) ++ " already initialized");
 
             _ = self.context.writePtr(.{ .list = .{
@@ -1428,7 +1427,11 @@ pub const Text = struct {
             const len = std.math.cast(u29, value.len) orelse return Error.OutOfBounds;
             const text_len = std.math.add(u29, len, 1) catch return Error.OutOfBounds;
 
-            self.list.init(text_len);
+            if (self.list.isNull()) {
+                self.list.init(text_len);
+            } else if (self.list.length != text_len) {
+                return Error.OutOfBounds;
+            }
             for (value, 0..) |byte, i| {
                 self.list.set(@intCast(i), byte);
             }
