@@ -401,7 +401,9 @@ pub fn Refactor(comptime W: type) type {
 
             pub fn openSetter(ctx: *WriteContext, name: []const u8, typ: anytype, rtyp: []const u8) E!void {
                 try ctx.writeIndent();
-                try ctx.writer.print("pub fn set{f}(self: @This(), v: ", .{capitalized(name)});
+                try ctx.writer.writeAll("pub fn ");
+                try writeReplaceKeyword(name, ctx.writer);
+                try ctx.writer.writeAll("(self: @This(), v: ");
                 try printArg(ctx.writer, typ);
                 try ctx.writer.print(") {s} {{\n", .{rtyp});
                 ctx.indenter.inc();
@@ -409,7 +411,9 @@ pub fn Refactor(comptime W: type) type {
 
             pub fn openVoidSetter(ctx: *WriteContext, name: []const u8) E!void {
                 try ctx.writeIndent();
-                try ctx.writer.print("pub fn set{f}(self: @This()) void {{\n", .{capitalized(name)});
+                try ctx.writer.writeAll("pub fn ");
+                try writeReplaceKeyword(name, ctx.writer);
+                try ctx.writer.writeAll("(self: @This()) void {\n");
                 ctx.indenter.inc();
             }
 
@@ -1559,16 +1563,9 @@ pub fn Refactor(comptime W: type) type {
                     }
 
                     for (0..fields.length) |i| {
-                        try writeGetter(
-                            ctx,
-                            struct_.discriminantOffset(),
-                            fields.get(@intCast(i)),
-                            .builder,
-                            try ctx.memberDoc(node, i),
-                        );
-                        try ctx.writer.writeAll("\n\n");
+                        _ = try ctx.writeDocComment("///", try ctx.memberDoc(node, i));
                         try writeSetter(ctx, struct_.discriminantOffset(), fields.get(@intCast(i)));
-                        try ctx.writer.writeAll("\n\n");
+                        try ctx.writer.writeAll("\n");
                     }
 
                     ctx.indenter.dec();
@@ -2036,6 +2033,7 @@ pub fn Refactor(comptime W: type) type {
                             try ctx.writeIndent();
                             try ctx.writer.writeAll("return;\n");
                             try ctx.closeSetter();
+                            try ctx.writer.writeAll("\n");
                         },
 
                         .bool => {
@@ -2050,6 +2048,7 @@ pub fn Refactor(comptime W: type) type {
                                 if (default_value) "true" else "false",
                             });
                             try ctx.closeSetter();
+                            try ctx.writer.writeAll("\n");
                         },
 
                         inline .int8, .int16, .int32, .int64, .uint8, .uint16, .uint32, .uint64 => |typeTag| {
@@ -2069,6 +2068,7 @@ pub fn Refactor(comptime W: type) type {
                             try writeIntDefault(ctx.writer, typeTag, default_value);
                             try ctx.writer.writeAll(");\n");
                             try ctx.closeSetter();
+                            try ctx.writer.writeAll("\n");
                         },
 
                         inline .float32, .float64 => |typeTag| {
@@ -2102,6 +2102,7 @@ pub fn Refactor(comptime W: type) type {
                             try ctx.writeIndent();
                             try ctx.writer.print("try self.builder.writeStringField({d}, v);\n", .{slot.offset()});
                             try ctx.closeSetter();
+                            try ctx.writer.writeAll("\n");
                         },
 
                         .data => {
@@ -2110,6 +2111,7 @@ pub fn Refactor(comptime W: type) type {
                             try ctx.writeIndent();
                             try ctx.writer.print("try self.builder.writeDataField({d}, v);\n", .{slot.offset()});
                             try ctx.closeSetter();
+                            try ctx.writer.writeAll("\n");
                         },
 
                         .@"enum" => {
@@ -2120,6 +2122,7 @@ pub fn Refactor(comptime W: type) type {
                             try ctx.writeIndent();
                             try ctx.writer.print("self.builder.writeIntField(u16, {d}, @intCast(@backingInt(v) ^ {d}));\n", .{ slot.offset(), default_value });
                             try ctx.closeSetter();
+                            try ctx.writer.writeAll("\n");
                         },
 
                         .@"struct", .list, .anyPointer, .interface => {
@@ -2128,7 +2131,9 @@ pub fn Refactor(comptime W: type) type {
                                     defer ctx.allocator.free(name);
 
                                     try ctx.writeIndent();
-                                    try ctx.writer.print("pub fn set{f}(self: @This()) ", .{capitalized(try field.name())});
+                                    try ctx.writer.writeAll("pub fn ");
+                                    try writeReplaceKeyword(try field.name(), ctx.writer);
+                                    try ctx.writer.writeAll("(self: @This()) ");
                                     try writeReplaceKeyword(name, ctx.writer);
                                     try ctx.writer.writeAll(".Builder {\n");
                                     ctx.indenter.inc();
@@ -2149,7 +2154,9 @@ pub fn Refactor(comptime W: type) type {
                             }
 
                             try ctx.writeIndent();
-                            try ctx.writer.print("pub fn set{f}(self: @This()) ", .{capitalized(try field.name())});
+                            try ctx.writer.writeAll("pub fn ");
+                            try writeReplaceKeyword(try field.name(), ctx.writer);
+                            try ctx.writer.writeAll("(self: @This()) ");
                             if (t.which() == .@"struct") {
                                 try writeType(ctx, t, .builder_getter, true, false);
                             } else if (t.which() == .interface) {
@@ -2186,10 +2193,10 @@ pub fn Refactor(comptime W: type) type {
                         std.debug.panic("ERROR: Problem with group {s} {}", .{ try field.name(), group.typeId() });
                     }
 
-                    if (field.discriminantValue() == 0xffff) return;
-
                     try ctx.writeIndent();
-                    try ctx.writer.print("pub fn set{f}(self: @This()) ", .{capitalized(try field.name())});
+                    try ctx.writer.writeAll("pub fn ");
+                    try writeReplaceKeyword(try field.name(), ctx.writer);
+                    try ctx.writer.writeAll("(self: @This()) ");
                     try ctx.writeNodeNameById(group.typeId());
                     try ctx.writer.writeAll(".Builder {\n");
                     ctx.indenter.inc();
@@ -2198,7 +2205,7 @@ pub fn Refactor(comptime W: type) type {
                     try ctx.writer.writeAll("return .{ .builder = self.builder };\n");
                     ctx.indenter.dec();
                     try ctx.writeIndent();
-                    try ctx.writer.writeAll("}");
+                    try ctx.writer.writeAll("}\n");
                 },
                 else => {},
             }
@@ -2545,6 +2552,28 @@ test "doc comments" {
         @as(usize, 3),
         std.mem.count(u8, union_code, "/// Documentation for the int32 union field."),
     );
+}
+
+test "builder fields use the field name" {
+    const features_code = try generateRequestForTest(
+        std.testing.allocator,
+        "capnp-tests/codegen-request/09_codegen_features.request.bin",
+    );
+    defer std.testing.allocator.free(features_code);
+
+    try std.testing.expect(std.mem.indexOf(u8, features_code, "pub fn set") == null);
+    try std.testing.expect(std.mem.indexOf(u8, features_code, "pub fn name(self: @This(), v: [:0]const u8) capnp.Error!void") != null);
+    try std.testing.expect(std.mem.indexOf(u8, features_code, "pub fn child(self: @This()) capnp.Error!_Root.Features.Builder") != null);
+
+    const group_code = try generateRequestForTest(
+        std.testing.allocator,
+        "capnp-tests/codegen-request/10_groups.request.bin",
+    );
+    defer std.testing.allocator.free(group_code);
+
+    try std.testing.expect(std.mem.indexOf(u8, group_code, "pub fn set") == null);
+    try std.testing.expect(std.mem.indexOf(u8, group_code, "pub fn point(self: @This()) _Root.WithGroup.point.Builder") != null);
+    try std.testing.expect(std.mem.indexOf(u8, group_code, "pub fn b(self: @This(), v: i32) void") != null);
 }
 
 test "generics emit builder-creator traits" {
