@@ -813,24 +813,34 @@ pub const AnyPointerListBuilder = struct {
         .ptr = Ptr.of_u64(0),
     };
 
-    ptr: BuildContext,
-    content: BuildContext,
+    context: BuildContext,
     length: u29,
 
+    fn content(self: *const AnyPointerListBuilder) BuildContext {
+        const resolved = self.context.asReader().readPtr() catch unreachable;
+        return resolved.context.toBuild(self.context.store);
+    }
+
     pub fn fromNull(context: BuildContext) AnyPointerListBuilder {
-        return .{ .ptr = context, .content = context, .length = 0 };
+        return .{ .context = context, .length = 0 };
     }
 
     pub fn fromContext(context: BuildContext) Error!AnyPointerListBuilder {
-        return .{ .ptr = context, .content = context, .length = 0 };
+        const resolved = try context.asReader().readPtr();
+        if (resolved.ptr.bits == 0) return fromNull(context);
+        if (resolved.ptr.tag() != .list) return Error.TypeMismatch;
+        if (resolved.ptr.list.element_size != 6) return Error.TypeMismatch;
+
+        return .{
+            .context = context,
+            .length = resolved.ptr.list.elements_or_words,
+        };
     }
 
     pub fn init(self: *AnyPointerListBuilder, length: u29) void {
-        if (self.ptr.asReader().readPtrRaw().bits != 0) {
-            @panic("TODO: already initialized");
-        }
+        if (!self.isNull()) @panic(@typeName(@This()) ++ " already initialized");
 
-        self.content = self.ptr.writePtr(.{ .list = .{
+        _ = self.ptr.writePtr(.{ .list = .{
             .element_size = 6,
             .elements_or_words = length,
             .offset_words = 0,
@@ -847,6 +857,10 @@ pub const AnyPointerListBuilder = struct {
 
     pub fn asReader(self: *const AnyPointerListBuilder) AnyPointerListReader {
         return .{ .context = self.content.asReader(), .length = self.length };
+    }
+
+    pub fn isNull(self: *const AnyPointerListBuilder) bool {
+        return self.context.asReader().readPtrRaw().bits == 0;
     }
 };
 
