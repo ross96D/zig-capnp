@@ -528,12 +528,18 @@ pub fn Refactor(comptime W: type) type {
         }
 
         fn writeListType(ctx: *WriteContext, element: schema.Type.Reader, gt: type_context) E!void {
-            if (element.which() == .interface or element.which() == .anyPointer) {
-                try ctx.writer.writeAll(switch (gt) {
-                    .builder_getter => "capnp.AnyPointerListBuilder",
-                    else => "capnp.AnyPointerListReader",
-                });
-                return;
+            // Text, Data, interfaces, AnyPointer, and nested lists are all
+            // pointer lists on the wire (element size 6), so they use the
+            // AnyPointerList reader/builder rather than a primitive list.
+            switch (element.which()) {
+                .interface, .anyPointer, .text, .data, .list => {
+                    try ctx.writer.writeAll(switch (gt) {
+                        .builder_getter => "capnp.AnyPointerListBuilder",
+                        else => "capnp.AnyPointerListReader",
+                    });
+                    return;
+                },
+                else => {},
             }
 
             if (element.which() == .@"struct") {

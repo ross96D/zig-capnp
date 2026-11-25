@@ -459,7 +459,7 @@ pub const StructBuilder = struct {
         var ctx = self.context;
         ctx.offset_words += self.data_words + ptr_no;
 
-        var text = Text.Builder{ .list = ListBuilder(u8).fromContext(ctx) };
+        var text = Text.Builder{ .list = try ListBuilder(u8).fromContext(ctx) };
         try text.setText(value);
     }
 
@@ -469,7 +469,7 @@ pub const StructBuilder = struct {
         var ctx = self.context;
         ctx.offset_words += self.data_words + ptr_no;
 
-        var data = Data.Builder{ .list = ListBuilder(u8).fromContext(ctx) };
+        var data = Data.Builder{ .list = try ListBuilder(u8).fromContext(ctx) };
         try data.setData(value);
     }
 
@@ -650,11 +650,21 @@ pub const AnyPointerBuilder = struct {
         ReaderT: type,
         trait: BuilderCreatorTrait(BuilderT, ReaderT),
     ) BuilderT {
-        return trait.from_context(self.context);
+        return self.context.getOrInitPtr(0, BuilderT, ReaderT, trait) catch unreachable;
     }
 
     pub fn list(self: AnyPointerBuilder, comptime T: type) ListBuilder(T) {
-        return ListBuilder(T).fromContext(self.context);
+        return ListBuilder(T).fromContext(self.context) catch unreachable;
+    }
+
+    pub fn text(self: AnyPointerBuilder, value: []const u8) Error!void {
+        var text_ = Text.Builder{ .list = self.list(u8) };
+        try text_.setText(value);
+    }
+
+    pub fn data(self: AnyPointerBuilder, value: []const u8) Error!void {
+        var data_ = Data.Builder{ .list = self.list(u8) };
+        try data_.setData(value);
     }
 
     pub fn capability(self: AnyPointerBuilder, index: u32) void {
@@ -668,21 +678,21 @@ pub const AnyPointerBuilder = struct {
     }
 
     pub fn copyFrom(self: AnyPointerBuilder, other: AnyPointerReader) !void {
-        const resolved = try other.context.readPtr();
-        const content_ctx = self.context.writePtr(resolved.ptr);
-        switch (resolved.ptr.tag()) {
+        const other_resolved = try other.context.readPtr();
+        const content_ctx = self.context.writePtr(other_resolved.ptr);
+        switch (other_resolved.ptr.tag()) {
             .inter_segment => unreachable,
             .capability => {},
             .@"struct" => {
-                const strct = resolved.ptr.@"struct";
+                const strct = other_resolved.ptr.@"struct";
 
-                const other_data_bytes = resolved.context.readData(
+                const other_data_bytes = other_resolved.context.readData(
                     @as(u32, strct.data_words) * 8,
                 ) catch @panic("unreachable");
 
                 var ptr_ctx = content_ctx.memcpy(other_data_bytes);
 
-                var other_ptr_ctx = resolved.context;
+                var other_ptr_ctx = other_resolved.context;
                 other_ptr_ctx.offset_words += strct.data_words;
                 for (0..strct.ptr_words) |_| {
                     const anyptr = try AnyPointerBuilder.fromContext(ptr_ctx);
@@ -692,7 +702,7 @@ pub const AnyPointerBuilder = struct {
                 }
             },
             .list => {
-                const ls = resolved.ptr.list;
+                const ls = other_resolved.ptr.list;
                 const size = switch (ls.element_size) {
                     0 => 0,
                     1 => (ls.elements_or_words + 63) / 64,
@@ -702,28 +712,97 @@ pub const AnyPointerBuilder = struct {
                     5, 6 => ls.elements_or_words,
                     7 => ls.elements_or_words + 1,
                 };
-                const other_data_bytes = try resolved.context.readData(@as(u32, size) * 8);
-                _ = content_ctx.memcpy(other_data_bytes);
 
-                if (ls.element_size == 7) {
-                    const tag_ptr = content_ctx.asReader().readPtrRaw();
-                    if (tag_ptr.tag() != .@"struct") return Error.InvalidPointer;
-                    const tag_struct = tag_ptr.@"struct";
-
-                    var other_elements_ctx = resolved.context;
-                    other_elements_ctx.offset_words += 1;
+                if (ls.element_size == 6) {
                     var elements_ctx = content_ctx;
-                    elements_ctx.offset_words += 1;
-                    for (0..tag_struct.ptr_words) |_| {
+                    var other_elements_ctx = other_resolved.context;
+                    for (0..ls.elements_or_words) |_| {
                         const anyptr = try AnyPointerBuilder.fromContext(elements_ctx);
                         try anyptr.copyFrom(try AnyPointerReader.fromContext(other_elements_ctx));
 
-                        other_elements_ctx.offset_words += 1;
                         elements_ctx.offset_words += 1;
+                        other_elements_ctx.offset_words += 1;
+                    }
+                } else {
+                    const other_data_bytes = try other_resolved.context.readData(@as(u32, size) * 8);
+                    _ = content_ctx.memcpy(other_data_bytes);
+
+                    if (ls.element_size == 7) {
+                        const tag_ptr = content_ctx.asReader().readPtrRaw();
+                        if (tag_ptr.tag() != .@"struct")
+                            return Error.InvalidPointer;
+                        const tag_struct = tag_ptr.@"struct";
+                        const count: u32 = std.math.cast(u32, tag_struct.offset_words) orelse
+                            return Error.InvalidPointer;
+
+                        var other_elements_ctx = other_resolved.context;
+                        other_elements_ctx.offset_words += 1;
+                        var elements_ctx = content_ctx;
+                        elements_ctx.offset_words += 1;
+
+                        if (tag_struct.ptr_words > 0) {
+                            for (0..count) |_| {
+                                other_elements_ctx.offset_words += tag_struct.data_words;
+                                elements_ctx.offset_words += tag_struct.data_words;
+
+                                for (0..tag_struct.ptr_words) |_| {
+                                    const anyptr = try AnyPointerBuilder.fromContext(elements_ctx);
+                                    try anyptr.copyFrom(try AnyPointerReader.fromContext(other_elements_ctx));
+
+                                    other_elements_ctx.offset_words += 1;
+                                    elements_ctx.offset_words += 1;
+                                }
+                            }
+                        }
                     }
                 }
             },
         }
+    }
+};
+
+pub const AnyPointerListBuilder = struct {
+    pub const creator_trait = BuilderCreatorTrait(@This(), AnyPointerListReader){
+        .from_null = fromNull,
+        .from_context = fromContext,
+        .reader_trait = AnyPointerListReader.creator_trait,
+        .ptr = Ptr.of_u64(0),
+    };
+
+    ptr: BuildContext,
+    content: BuildContext,
+    length: u29,
+
+    pub fn fromNull(context: BuildContext) AnyPointerListBuilder {
+        return .{ .ptr = context, .content = context, .length = 0 };
+    }
+
+    pub fn fromContext(context: BuildContext) Error!AnyPointerListBuilder {
+        return .{ .ptr = context, .content = context, .length = 0 };
+    }
+
+    pub fn init(self: *AnyPointerListBuilder, length: u29) void {
+        if (self.ptr.asReader().readPtrRaw().bits != 0) {
+            @panic("TODO: already initialized");
+        }
+
+        self.content = self.ptr.writePtr(.{ .list = .{
+            .element_size = 6,
+            .elements_or_words = length,
+            .offset_words = 0,
+        } });
+
+        self.length = length;
+    }
+
+    pub fn get(self: *const AnyPointerListBuilder, index: u32) AnyPointerBuilder {
+        var context = self.content;
+        context.offset_words += index;
+        return AnyPointerBuilder.fromContext(context) catch unreachable;
+    }
+
+    pub fn asReader(self: *const AnyPointerListBuilder) AnyPointerListReader {
+        return .{ .context = self.content.asReader(), .length = self.length };
     }
 };
 
@@ -1129,11 +1208,46 @@ pub const AnyPointerReader = struct {
     }
 
     pub fn asCapability(self: *const AnyPointerReader) Error!u32 {
-        const resolved = self.context.readPtrRaw();
+        const resolved = try self.context.readPtr();
         return switch (resolved.ptr.tag()) {
             .capability => resolved.ptr.capability.index,
             else => Error.TypeMismatch,
         };
+    }
+
+    pub fn asAnyPointerList(self: *const AnyPointerReader) Error!AnyPointerListReader {
+        return AnyPointerListReader.fromContext(self.context);
+    }
+};
+
+pub const AnyPointerListReader = struct {
+    pub const creator_trait = ReaderCreatorTrait(@This()){
+        .from_context = fromContext,
+        .from_null = fromNull,
+    };
+
+    context: ReadContext,
+    length: u29,
+
+    pub fn fromNull(context: ReadContext) AnyPointerListReader {
+        return .{ .context = context, .length = 0 };
+    }
+
+    pub fn fromContext(context: ReadContext) Error!AnyPointerListReader {
+        const resolved = try context.readPtr();
+        if (resolved.ptr.bits == 0) return fromNull(resolved.context);
+        if (resolved.ptr.tag() != .list) return Error.TypeMismatch;
+
+        const list = resolved.ptr.list;
+        if (list.element_size != 6) return Error.TypeMismatch;
+
+        return .{ .context = resolved.context, .length = list.elements_or_words };
+    }
+
+    pub fn get(self: *const AnyPointerListReader, index: u32) Error!AnyPointerReader {
+        var context = self.context;
+        context.offset_words += index;
+        return AnyPointerReader.fromContext(context);
     }
 };
 

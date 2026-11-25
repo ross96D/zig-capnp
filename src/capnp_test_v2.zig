@@ -606,6 +606,137 @@ fn Box(comptime trait: anytype) type {
     };
 }
 
+/// Manual sketch of the code the generator should emit for pointer lists.
+///
+/// The schema shape is:
+///
+///   struct PointerHolder {
+///     interfaces  @0 :List(Interface);
+///     texts       @1 :List(Text);
+///     anyPointers @2 :List(AnyPointer);
+///   }
+///
+/// `List(AnyPointer)` is rejected by the Cap'n Proto schema compiler, but it is
+/// kept here to show the generated API shape for a pointer list. `List(Text)`
+/// and `List(Data)` use the same `AnyPointerList*` types because all pointer
+/// lists share element size 6.
+const PointerHolder = struct {
+    pub const Reader = struct {
+        reader: capnp.StructReader,
+
+        pub fn fromStructReader(reader: capnp.StructReader) Reader {
+            return .{ .reader = reader };
+        }
+
+        pub fn fromReadContext(context: capnp.ReadContext) capnp.Error!Reader {
+            return .{ .reader = try capnp.StructReader.fromContext(context) };
+        }
+
+        pub fn fromNull(context: capnp.ReadContext) Reader {
+            return .{ .reader = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+
+        pub fn interfaces(self: Reader) capnp.Error!capnp.AnyPointerListReader {
+            return self.reader.readPtrField(
+                capnp.AnyPointerListReader,
+                capnp.AnyPointerListReader.creator_trait,
+                0,
+            );
+        }
+
+        pub fn texts(self: Reader) capnp.Error!capnp.AnyPointerListReader {
+            return self.reader.readPtrField(
+                capnp.AnyPointerListReader,
+                capnp.AnyPointerListReader.creator_trait,
+                1,
+            );
+        }
+
+        pub fn anyPointers(self: Reader) capnp.Error!capnp.AnyPointerListReader {
+            return self.reader.readPtrField(
+                capnp.AnyPointerListReader,
+                capnp.AnyPointerListReader.creator_trait,
+                2,
+            );
+        }
+    };
+
+    pub const reader_trait = capnp.ReaderCreatorTrait(Reader){
+        .from_context = Reader.fromReadContext,
+        .from_null = Reader.fromNull,
+        .from_struct_reader = Reader.fromStructReader,
+    };
+
+    pub const Builder = struct {
+        builder: capnp.StructBuilder,
+
+        pub fn fromStructBuilder(builder: capnp.StructBuilder) Builder {
+            return .{ .builder = builder };
+        }
+
+        pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!Builder {
+            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+        }
+
+        pub fn fromNull(context: capnp.BuildContext) Builder {
+            return .{ .builder = .{
+                .context = context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
+        }
+
+        fn listBuilder(self: Builder, ptr_no: u32) capnp.AnyPointerListBuilder {
+            return self.builder.getOrInitPtrField(
+                ptr_no,
+                capnp.AnyPointerListBuilder,
+                capnp.AnyPointerListReader,
+                capnp.AnyPointerListBuilder.creator_trait,
+            );
+        }
+
+        pub fn interfaces(self: Builder) capnp.AnyPointerListBuilder {
+            return self.listBuilder(0);
+        }
+
+        pub fn setInterfaces(self: Builder) capnp.AnyPointerListBuilder {
+            return self.listBuilder(0);
+        }
+
+        pub fn texts(self: Builder) capnp.AnyPointerListBuilder {
+            return self.listBuilder(1);
+        }
+
+        pub fn setTexts(self: Builder) capnp.AnyPointerListBuilder {
+            return self.listBuilder(1);
+        }
+
+        pub fn anyPointers(self: Builder) capnp.AnyPointerListBuilder {
+            return self.listBuilder(2);
+        }
+
+        pub fn setAnyPointers(self: Builder) capnp.AnyPointerListBuilder {
+            return self.listBuilder(2);
+        }
+    };
+
+    pub const builder_trait = capnp.BuilderCreatorTrait(Builder, Reader){
+        .from_null = Builder.fromNull,
+        .from_context = Builder.fromBuildContext,
+        .from_struct_builder = Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 0,
+            .ptr_words = 3,
+        } },
+        .reader_trait = reader_trait,
+    };
+};
+
 test "BUG: writeBoolField preserves sibling bits" {
     var store = capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
@@ -1084,4 +1215,66 @@ test "generic Data wrapper round-trip" {
 
     try testing.expectEqual(@as(u29, bytes.len), read_data.length());
     try testing.expectEqualSlices(u8, &bytes, try read_data.data());
+}
+
+test "pointer lists round-trip" {
+    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    defer store.deinit();
+
+    var holder = try store.rootStruct(
+        PointerHolder.Builder,
+        PointerHolder.Reader,
+        PointerHolder.builder_trait,
+    );
+
+    var interfaces = holder.setInterfaces();
+    interfaces.init(2);
+    interfaces.get(0).capability(3);
+    interfaces.get(1).capability(7);
+
+    var texts = holder.setTexts();
+    texts.init(2);
+    try texts.get(0).text("hello");
+    try texts.get(1).text("world");
+
+    var any_pointers = holder.setAnyPointers();
+    any_pointers.init(3);
+    try any_pointers.get(0).data(&[_]u8{ 1, 2, 3 });
+
+    var numbers = any_pointers.get(1).list(u32);
+    numbers.init(2);
+    numbers.set(0, 10);
+    numbers.set(1, 20);
+
+    const item = any_pointers.get(2).@"struct"(
+        OneWord.Builder,
+        OneWord.Reader,
+        OneWord.builder_trait,
+    );
+    item.setValue(0xdead_beef);
+
+    const segments = store.asSegements();
+    const read_holder = try segments.rootStruct(PointerHolder.Reader, PointerHolder.reader_trait);
+
+    const read_interfaces = try read_holder.interfaces();
+    try testing.expectEqual(@as(u29, 2), read_interfaces.length);
+    try testing.expectEqual(@as(u32, 3), try (try read_interfaces.get(0)).asCapability());
+    try testing.expectEqual(@as(u32, 7), try (try read_interfaces.get(1)).asCapability());
+
+    const read_texts = try read_holder.texts();
+    try testing.expectEqual(@as(u29, 2), read_texts.length);
+    try testing.expectEqualStrings("hello", try (try read_texts.get(0)).asText());
+    try testing.expectEqualStrings("world", try (try read_texts.get(1)).asText());
+
+    const read_any = try read_holder.anyPointers();
+    try testing.expectEqual(@as(u29, 3), read_any.length);
+    try testing.expectEqualSlices(u8, &.{ 1, 2, 3 }, try (try read_any.get(0)).asData());
+
+    const read_numbers = try (try read_any.get(1)).asList(u32);
+    try testing.expectEqual(@as(u29, 2), read_numbers.length);
+    try testing.expectEqual(@as(u32, 10), read_numbers.get(0));
+    try testing.expectEqual(@as(u32, 20), read_numbers.get(1));
+
+    const read_item = try (try read_any.get(2)).asStruct(OneWord.Reader, OneWord.reader_trait);
+    try testing.expectEqual(@as(u64, 0xdead_beef), read_item.getValue());
 }
