@@ -533,7 +533,7 @@ pub fn ListBuilder(T: type) type {
             };
         }
 
-        pub fn init(self: *Self, length: u29) !void {
+        pub fn init(self: *Self, length: u29) void {
             if (!self.isNull()) @panic(@typeName(Self) ++ " already initialized");
 
             _ = self.context.writePtr(.{ .list = .{
