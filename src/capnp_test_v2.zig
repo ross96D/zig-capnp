@@ -1598,3 +1598,38 @@ test "BUG: Data builder getOrInit resolves existing data" {
     try testing.expectEqual(@as(u29, bytes.len), existing_reader.length());
     try testing.expectEqualSlices(u8, &bytes, try existing_reader.data());
 }
+
+test "BUG: init on an existing empty list replaces the field" {
+    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    defer store.deinit();
+
+    var holder = try store.rootStruct(
+        PointerHolder.Builder,
+        PointerHolder.Reader,
+        PointerHolder.builder_trait,
+    );
+
+    var numbers = holder.numbers();
+    numbers.init(0);
+
+    // Allocate another object after the empty list so the empty list content is
+    // not at the current end of the segment. Otherwise the bad write below
+    // underflows a relative pointer instead of producing a clean assertion.
+    var texts = holder.texts();
+    texts.init(1);
+    try texts.get(0).text("x");
+
+    var existing = holder.numbers();
+    try testing.expectEqual(@as(u29, 0), existing.length);
+
+    existing.init(2);
+    existing.set(0, 42);
+    existing.set(1, 43);
+
+    const segments = store.asSegements();
+    const read_holder = try segments.rootStruct(PointerHolder.Reader, PointerHolder.reader_trait);
+    const read_numbers = try read_holder.numbers();
+    try testing.expectEqual(@as(u29, 2), read_numbers.length);
+    try testing.expectEqual(@as(u32, 42), read_numbers.get(0));
+    try testing.expectEqual(@as(u32, 43), read_numbers.get(1));
+}

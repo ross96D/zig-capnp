@@ -460,6 +460,7 @@ pub const StructBuilder = struct {
         ctx.offset_words += self.data_words + ptr_no;
 
         var text = Text.Builder{ .list = try ListBuilder(u8).fromContext(ctx) };
+        // if (text.list.)
         try text.text(value);
     }
 
@@ -507,11 +508,16 @@ pub fn ListBuilder(T: type) type {
             .ptr = Ptr.of_u64(0),
         };
 
-        content: BuildContext,
+        context: BuildContext,
         length: u29,
 
+        fn content(self: *const Self) BuildContext {
+            const resolved = self.context.asReader().readPtr() catch unreachable;
+            return resolved.context.toBuild(self.context.store);
+        }
+
         pub fn fromNull(context: BuildContext) Self {
-            return .{ .content = context, .length = 0 };
+            return .{ .context = context, .length = 0 };
         }
 
         pub fn fromContext(context: BuildContext) Error!Self {
@@ -523,15 +529,15 @@ pub fn ListBuilder(T: type) type {
             }
 
             return .{
-                .content = resolved.context.toBuild(context.store),
+                .context = context,
                 .length = resolved.ptr.list.elements_or_words,
             };
         }
 
         pub fn init(self: *Self, length: u29) void {
-            if (self.length > 0) @panic(@typeName(Self) ++ " already initialized");
+            if (!self.isNull()) @panic(@typeName(Self) ++ " already initialized");
 
-            self.content = self.content.writePtr(.{ .list = .{
+            _ = self.context.writePtr(.{ .list = .{
                 .element_size = element_size,
                 .elements_or_words = length,
                 .offset_words = 0,
@@ -544,22 +550,26 @@ pub fn ListBuilder(T: type) type {
             if (T == bool) {
                 const bucket = index / 8;
                 const shift: u3 = @intCast(index % 8);
-                self.content.writeBool(bucket, shift, value);
+                self.content().writeBool(bucket, shift, value);
                 return;
             }
             if (@typeInfo(T) == .@"enum") {
-                self.content.writeInt(u16, index, @intCast(@backingInt(value)));
+                self.content().writeInt(u16, index, @intCast(@backingInt(value)));
                 return;
             }
-            self.content.writeInt(T, index, value);
+            self.content().writeInt(T, index, value);
         }
 
         pub fn asReader(self: *const Self) ListReader(T) {
-            return ListReader(T).fromPtr(self.content.asReader(), .{
+            return ListReader(T).fromPtr(self.content().asReader(), .{
                 .offset_words = 0,
                 .element_size = element_size,
                 .elements_or_words = self.length,
             }) catch unreachable;
+        }
+
+        pub fn isNull(self: *const Self) bool {
+            return self.context.asReader().readPtrRaw().bits == 0;
         }
     };
 }
@@ -575,11 +585,11 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
             .ptr = Ptr.of_u64(0),
         };
 
-        content: BuildContext,
+        context: BuildContext,
         length: u32,
 
         pub fn fromNull(context: BuildContext) Self {
-            return .{ .content = context, .length = 0 };
+            return .{ .context = context, .length = 0 };
         }
 
         pub fn fromContext(context: BuildContext) Error!Self {
@@ -592,36 +602,45 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
 
             const tag = resolved.context.readPtrRaw();
             const len: u32 = @intCast(tag.@"struct".offset_words);
-            resolved.context.offset_words += 1;
 
-            return .{ .content = resolved.context.toBuild(context.store), .length = len };
+            return .{ .context = context, .length = len };
+        }
+
+        fn content(self: *const Self) BuildContext {
+            var resolved = self.context.asReader().readPtr() catch unreachable;
+            resolved.context.offset_words += 1;
+            return resolved.context.toBuild(self.context.store);
         }
 
         pub fn init(self: *Self, length: u29) void {
-            if (self.length > 0) @panic(@typeName(Self) ++ " already initialized");
+            if (!self.isNull()) {
+                @panic(@typeName(Self) ++ " already initialized");
+            }
 
             const strct = trait.ptr.@"struct";
 
-            self.content = self.content.writePtr(.{ .list = .{
+            const content_ctx = self.context.writePtr(.{ .list = .{
                 .element_size = 7,
                 .elements_or_words = (strct.data_words + strct.ptr_words) * length,
                 .offset_words = 0,
             } });
 
-            self.content.writeRawPtr(.{ .@"struct" = .{
+            content_ctx.writeRawPtr(.{ .@"struct" = .{
                 .data_words = strct.data_words,
                 .ptr_words = strct.ptr_words,
                 .offset_words = length,
             } });
 
-            self.content.offset_words += 1;
-
             self.length = length;
         }
 
         pub fn set(self: *Self, index: u32) T {
+            if (self.isNull()) {
+                @panic(@typeName(Self) ++ " is not initialized");
+            }
+
             const stride: u32 = trait.ptr.@"struct".data_words + trait.ptr.@"struct".ptr_words;
-            var context = self.content;
+            var context = self.content();
             context.offset_words += stride * index;
             return trait.from_struct_builder.?(.{
                 .context = context,
@@ -631,12 +650,19 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
         }
 
         pub fn asReader(self: *const Self) CompositeListReader(ReaderT, trait.reader_trait) {
+            if (self.isNull()) {
+                @panic(@typeName(Self) ++ " is not initialized");
+            }
             return .{
-                .context = self.content.asReader(),
+                .context = self.content().asReader(),
                 .length = self.length,
                 .data_words = trait.ptr.@"struct".data_words,
                 .ptr_words = trait.ptr.@"struct".ptr_words,
             };
+        }
+
+        pub fn isNull(self: *const Self) bool {
+            return self.context.asReader().readPtrRaw().bits == 0;
         }
     };
 }
