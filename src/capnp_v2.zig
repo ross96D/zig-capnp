@@ -1000,26 +1000,18 @@ pub const ReadContext = struct {
                 .list => {
                     const ls = tag.list;
 
-                    const size_in_bits: u8 = switch (ls.element_size) {
+                    const size_in_words = switch (ls.element_size) {
                         0 => 0,
-                        1 => 1,
-                        2 => 8,
-                        3 => 16,
-                        4 => 32,
-                        5, 6 => 64,
-                        7 => 0,
+                        1 => (ls.elements_or_words + 63) / 64,
+                        2 => (ls.elements_or_words + 7) / 8,
+                        3 => (ls.elements_or_words + 3) / 4,
+                        4 => (ls.elements_or_words + 1) / 2,
+                        5, 6 => ls.elements_or_words,
+                        7 => ls.elements_or_words + 1,
                     };
 
-                    if (ls.element_size != 7) {
-                        const size_in_words = std.math.divCeil(u32, size_in_bits * ls.elements_or_words, 64) catch @panic("TODO: OutOfBounds");
-
-                        if (!ctx.segments.checkObject(content_segment, content_word_offset, size_in_words)) {
-                            return Error.OutOfBounds;
-                        }
-                    } else {
-                        if (!ctx.segments.checkObject(content_segment, content_word_offset, ls.elements_or_words + 1)) {
-                            return Error.OutOfBounds;
-                        }
+                    if (!ctx.segments.checkObject(content_segment, content_word_offset, size_in_words)) {
+                        return Error.OutOfBounds;
                     }
 
                     // // Void/zero-sized elements occupy no wire space, but they
