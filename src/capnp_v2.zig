@@ -1569,7 +1569,14 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
             const tag_ptr = resolved.context.readPtrRaw();
             if (tag_ptr.bits == 0) return Error.InvalidPointer;
             if (tag_ptr.tag() != .@"struct") return Error.InvalidPointer;
-            if (tag_ptr.@"struct".offset_words < 0) return Error.InvalidPointer;
+
+            const count = tag_ptr.@"struct".offset_words;
+            if (count < 0) return Error.InvalidPointer;
+            const stride = tag_ptr.@"struct".data_words + tag_ptr.@"struct".ptr_words;
+
+            if (resolved.ptr.list.elements_or_words != count * stride) {
+                return Error.InvalidPointer;
+            }
 
             resolved.context.offset_words += 1;
 
@@ -1577,7 +1584,7 @@ pub fn CompositeListReader(T: type, trait: ReaderCreatorTrait(T)) type {
                 .context = resolved.context,
                 .data_words = tag_ptr.@"struct".data_words,
                 .ptr_words = tag_ptr.@"struct".ptr_words,
-                .length = @intCast(tag_ptr.@"struct".offset_words),
+                .length = @intCast(count),
             };
         }
 

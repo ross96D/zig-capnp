@@ -1598,3 +1598,30 @@ test "BUG: Data builder getOrInit resolves existing data" {
     try testing.expectEqual(@as(u29, bytes.len), existing_reader.length());
     try testing.expectEqualSlices(u8, &bytes, try existing_reader.data());
 }
+
+test "BUG: composite list element count must be equal to list pointer words count" {
+    var data: [32]u8 align(8) = @splat(0);
+
+    // Word 0: root struct with one pointer word.
+    writeWord(data[0..], 0, structPointer(0, 0, 1));
+
+    // Word 1: pointer to an inline-composite list whose payload is one word.
+    // elements_or_words = 1 means tag word + one element word.
+    writeWord(data[0..], 1, listPointer(0, 7, 1));
+
+    // Word 2: composite tag claims 100000 elements, one data word each.
+    // 100000 * 1 words required, but only one payload word exists.
+    writeWord(data[0..], 2, structPointer(100_000, 1, 0));
+
+    // Word 3: the only element payload word.
+    writeWord(data[0..], 3, 0x1111_2222_3333_4444);
+
+    var segments = [_][]align(8) u8{data[0..]};
+    const s = try capnp.StructReader.fromContext(readContext(segments[0..]));
+    const ListT = capnp.CompositeListReader(OneWord.Reader, OneWord.reader_trait);
+
+    try testing.expectError(
+        error.InvalidPointer,
+        s.readPtrField(ListT, ListT.creator_trait, 0),
+    );
+}
