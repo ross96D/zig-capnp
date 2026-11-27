@@ -1298,8 +1298,8 @@ test "BUG: double-far tag offset must be zero" {
 test "BUG: large double-far offset must not overflow u29" {
     const offset: u29 = 1 << 26; // 512 MiB into segment 1
     const seg1_len: usize = (@as(usize, offset) + 2) * 8;
-    const seg1 = try std.heap.page_allocator.alignedAlloc(u8, .@"8", seg1_len);
-    defer std.heap.page_allocator.free(seg1);
+    const seg1 = try std.testing.allocator.alignedAlloc(u8, .@"8", seg1_len);
+    defer std.testing.allocator.free(seg1);
 
     var seg0: [8]u8 align(8) = @splat(0);
     var seg2: [8]u8 align(8) = @splat(0);

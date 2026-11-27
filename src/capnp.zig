@@ -585,7 +585,7 @@ pub fn ListBuilder(T: type) type {
         }
 
         pub fn init(self: *Self, length: u29) BuildError!void {
-            if (!self.isNull()) return error.AlreadyInitialized;
+            if (self.length != 0) return error.AlreadyInitialized;
 
             _ = try self.context.writePtr(.{ .list = .{
                 .element_size = element_size,
@@ -655,6 +655,7 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
             if (resolved.ptr.list.element_size != 7) {
                 return Error.TypeMismatch;
             }
+            if (resolved.ptr.list.elements_or_words == 0) return fromNull(context);
 
             const tag = resolved.context.readPtrRaw();
             if (tag.bits == 0 or tag.tag() != .@"struct") return Error.InvalidPointer;
@@ -676,7 +677,7 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
         }
 
         pub fn init(self: *Self, length: u29) BuildError!void {
-            if (!self.isNull()) return error.AlreadyInitialized;
+            if (self.length != 0) return error.AlreadyInitialized;
 
             const strct = trait.ptr.@"struct";
             const stride = @as(u32, strct.data_words) + strct.ptr_words;
