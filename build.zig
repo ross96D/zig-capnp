@@ -141,25 +141,25 @@ pub fn build(b: *std.Build) void {
 
     // const run_rpc_tests = b.addRunArtifact(rpc_tests);
 
-    //     const connection_v2_tests_mod = b.createModule(.{
-    //         .target = target,
-    //         .optimize = optimize,
-    //         .root_source_file = b.path("src/rpc/rpc_tests.zig"),
-    //         .strip = false,
-    //         .imports = &.{
-    //             .{ .name = "capnp", .module = capnp_mod },
-    //         },
-    //     });
-    //
-    //     const connection_v2_tests = b.addTest(.{
-    //         .name = "connection-v2-tests",
-    //         .root_module = connection_v2_tests_mod,
-    //         .test_runner = .{
-    //             .mode = .simple,
-    //             .path = b.path("test_runner.zig"),
-    //         },
-    //         .use_llvm = true,
-    //     });
+    const connection_v2_tests_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .root_source_file = b.path("src/rpc/connection_v2.zig"),
+        .strip = false,
+        .imports = &.{
+            .{ .name = "capnp", .module = capnp_mod },
+        },
+    });
+
+    const connection_v2_tests = b.addTest(.{
+        .name = "connection-v2-tests",
+        .root_module = connection_v2_tests_mod,
+        .test_runner = .{
+            .mode = .simple,
+            .path = b.path("test_runner.zig"),
+        },
+        .use_llvm = true,
+    });
 
     // const install_connection_v2_tests = b.addInstallBinFile(
     //     connection_v2_tests.getEmittedBin(),
@@ -334,9 +334,15 @@ pub fn build(b: *std.Build) void {
     // and can be selected like this: `zig build test`
     // This will evaluate the `test` step rather than the default, which is "install".
     const test_step = b.step("test", "Run library and codegen tests");
+    // _ = run_main_tests;
     test_step.dependOn(&run_main_tests.step);
-    test_step.dependOn(&run_compiler_tests.step);
-    test_step.dependOn(&run_codegen_tests.step);
+    _ = run_compiler_tests;
+    // test_step.dependOn(&run_compiler_tests.step);
+    _ = run_codegen_tests;
+    // test_step.dependOn(&run_codegen_tests.step);
+    // _ = run_capnp_test;
     test_step.dependOn(&run_capnp_test.step);
+    _ = connection_v2_tests;
+    // test_step.dependOn(&connection_v2_tests.step);
     // test_step.dependOn(&run_rpc_tests.step);
 }

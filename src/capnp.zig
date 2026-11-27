@@ -40,6 +40,18 @@ pub const Ptr = extern union {
         offset_words: i30,
         element_size: u3,
         elements_or_words: u29,
+
+        pub fn sizeInWords(ls: *const ListD) u29 {
+            return switch (ls.element_size) {
+                0 => 0,
+                1 => (ls.elements_or_words + 63) / 64,
+                2 => (ls.elements_or_words + 7) / 8,
+                3 => (ls.elements_or_words + 3) / 4,
+                4 => (ls.elements_or_words + 1) / 2,
+                5, 6 => ls.elements_or_words,
+                7 => ls.elements_or_words + 1,
+            };
+        }
     };
     pub const InterSegment = packed struct(u64) {
         type: u2 = 2,
@@ -274,6 +286,19 @@ pub const Segments = struct {
         }
         return bytes_total;
     }
+
+    pub fn copy(self: *const Segments, allocator: std.mem.Allocator) !Segments {
+        const segment_count = self.items.len;
+        const segments = try allocator.alloc([]align(8) const u8, segment_count);
+
+        for (self.items, 0..) |item, i| {
+            const buffer = try allocator.alignedAlloc(u8, .@"8", item.len);
+            @memcpy(buffer, item);
+            segments[i] = buffer;
+        }
+
+        return .{ .items = segments };
+    }
 };
 
 // --------------------------------------- Builders ---------------------------------------
@@ -369,15 +394,7 @@ pub const BuildContext = struct {
             },
             .list => {
                 const ls = ptr.list;
-                to_alloc = switch (ls.element_size) {
-                    0 => 0,
-                    1 => (ls.elements_or_words + 63) / 64,
-                    2 => (ls.elements_or_words + 7) / 8,
-                    3 => (ls.elements_or_words + 3) / 4,
-                    4 => (ls.elements_or_words + 1) / 2,
-                    5, 6 => ls.elements_or_words,
-                    7 => ls.elements_or_words + 1,
-                };
+                to_alloc = ls.sizeInWords();
             },
             .inter_segment, .capability => {
                 self.writeRawPtr(ptr);
@@ -534,7 +551,11 @@ pub fn ListBuilder(T: type) type {
             .from_context = fromContext,
             .from_null = fromNull,
             .reader_trait = ListReader(T).creator_trait,
-            .ptr = Ptr.of_u64(0),
+            .ptr = Ptr{ .list = .{
+                .element_size = element_size,
+                .offset_words = 0,
+                .elements_or_words = 0,
+            } },
         };
 
         context: BuildContext,
@@ -607,12 +628,17 @@ pub fn ListBuilder(T: type) type {
 pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T, ReaderT)) type {
     return struct {
         const Self = @This();
+        const child_trait = trait;
 
         pub const creator_trait = BuilderCreatorTrait(Self, CompositeListReader(trait.Reader, trait.reader_trait)){
             .from_context = fromContext,
             .from_null = fromNull,
             .reader_trait = CompositeListReader(trait.Reader, trait.reader_trait).creator_trait,
-            .ptr = Ptr.of_u64(0),
+            .ptr = Ptr{ .list = .{
+                .element_size = 7,
+                .elements_or_words = 0,
+                .offset_words = 0,
+            } },
         };
 
         context: BuildContext,
@@ -782,15 +808,7 @@ pub const AnyPointerBuilder = struct {
             },
             .list => {
                 const ls = other_resolved.ptr.list;
-                const size = switch (ls.element_size) {
-                    0 => 0,
-                    1 => (ls.elements_or_words + 63) / 64,
-                    2 => (ls.elements_or_words + 7) / 8,
-                    3 => (ls.elements_or_words + 3) / 4,
-                    4 => (ls.elements_or_words + 1) / 2,
-                    5, 6 => ls.elements_or_words,
-                    7 => ls.elements_or_words + 1,
-                };
+                const size_in_bytes: u32 = ls.sizeInWords() * 8;
 
                 if (ls.element_size == 6) {
                     var elements_ctx = content_ctx;
@@ -803,7 +821,7 @@ pub const AnyPointerBuilder = struct {
                         other_elements_ctx.offset_words += 1;
                     }
                 } else {
-                    const other_data_bytes = try other_resolved.context.readData(@as(u32, size) * 8);
+                    const other_data_bytes = try other_resolved.context.readData(@as(u32, size_in_bytes) * 8);
                     _ = content_ctx.memcpy(other_data_bytes);
 
                     if (ls.element_size == 7) {
@@ -1036,15 +1054,7 @@ pub const ReadContext = struct {
                 .list => {
                     const ls = tag.list;
 
-                    const size_in_words = switch (ls.element_size) {
-                        0 => 0,
-                        1 => (ls.elements_or_words + 63) / 64,
-                        2 => (ls.elements_or_words + 7) / 8,
-                        3 => (ls.elements_or_words + 3) / 4,
-                        4 => (ls.elements_or_words + 1) / 2,
-                        5, 6 => ls.elements_or_words,
-                        7 => ls.elements_or_words + 1,
-                    };
+                    const size_in_words = ls.sizeInWords();
 
                     if (!ctx.segments.checkObject(content_segment, content_word_offset, size_in_words)) {
                         return Error.OutOfBounds;
@@ -1131,7 +1141,7 @@ const Tuple = struct {
     reader: type,
     builder: type,
 };
-pub fn AssertIsBuilderCreatorTrait(trait: anytype) Tuple {
+pub fn AssertIsBuilderCreatorTrait(comptime trait: anytype) Tuple {
     const Type = @TypeOf(trait);
     const name = @typeName(Type);
     const info = @typeInfo(Type);
@@ -1659,6 +1669,49 @@ pub fn ListIterator(comptime T: type, trait: ReaderCreatorTrait(T)) type {
             }
         }
     };
+}
+
+// -------------------------------------     Sizes     -------------------------------------------
+
+/// Size of a struct in words including the struct ptr
+pub fn sizeOfStruct(comptime trait: anytype) u32 {
+    _ = AssertIsBuilderCreatorTrait(trait);
+    const ptr: Ptr = trait.ptr;
+    std.debug.assert(ptr.bits != 0);
+    std.debug.assert(ptr.tag() == .@"struct");
+
+    // struct ptr word plus content words
+    return 1 + ptr.@"struct".data_words + ptr.@"struct".ptr_words;
+}
+
+pub fn sizeOfCompositeList(comptime trait: anytype, elements: u32) u32 {
+    _ = AssertIsBuilderCreatorTrait(trait);
+    const ptr: Ptr = trait.ptr;
+    std.debug.assert(ptr.bits != 0);
+    std.debug.assert(ptr.tag() == .@"struct");
+
+    const strct = ptr.@"struct";
+    const stride = strct.data_words + strct.ptr_words;
+
+    // (stride * elements) + tag word + list ptr word;
+    return (stride * elements) + 2;
+}
+
+/// Size of a list in words including the list ptr.
+pub fn sizeOfList(comptime trait: anytype, elements: u32) u32 {
+    _ = AssertIsBuilderCreatorTrait(trait);
+    const ptr: Ptr = trait.ptr;
+    std.debug.assert(ptr.bits != 0);
+    std.debug.assert(ptr.tag() == .list);
+    const ls = ptr.list;
+
+    if (ls.element_size == 7) {
+        return sizeOfCompositeList(trait.Builder.child_trait, elements);
+    } else {
+        var new_ls = ls;
+        new_ls.elements_or_words = std.math.cast(u29, elements) orelse @panic("elements overflow. only max u29 allowed");
+        return new_ls.sizeInWords() + 1;
+    }
 }
 
 // ------------------------------------- Serialization -------------------------------------------

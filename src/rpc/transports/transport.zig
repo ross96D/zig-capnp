@@ -80,7 +80,7 @@ pub const Transport = struct {
         /// FIFO. Never blocks, never calls back into the transport's owner.
         /// Buffered bytes are copied; `parts` is borrowed for the call only.
         /// Any error is terminal for the connection.
-        send: *const fn (context: *anyopaque, parts: MessageParts) Error!void,
+        send: *const fn (context: *anyopaque, segments: []const []align(8) const u8) Error!void,
 
         /// Next complete frame, or null if one isn't fully buffered yet.
         /// Returned bytes are owned by the caller and freed with `allocator`.
@@ -109,8 +109,8 @@ pub const Transport = struct {
         close: *const fn (context: *anyopaque) void,
     };
 
-    pub fn send(self: Transport, parts: MessageParts) Error!void {
-        return self.vtable.send(self.context, parts);
+    pub fn send(self: Transport, segments: []const []align(8) const u8) Error!void {
+        return self.vtable.send(self.context, segments);
     }
 
     pub fn receive(self: Transport, allocator: std.mem.Allocator) Error!?[]u8 {

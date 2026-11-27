@@ -174,13 +174,8 @@ pub const ConnectionV2 = struct {
     }
 
     /// Send a message without flattening it into a single allocation.
-    pub fn send(self: *ConnectionV2, message: *const capnp.MessageBuilder) !void {
-        var header_buffer: [message_header_buffer_bytes]u8 = undefined;
-        const parts = MessageParts{
-            .header = message.writeHeader(&header_buffer) catch unreachable,
-            .segments = message.segmentSlices(),
-        };
-        self.transport.send(parts) catch |err| {
+    pub fn send(self: *ConnectionV2, segments: *const capnp.Segments) !void {
+        self.transport.send(segments.items) catch |err| {
             // TODO: A failed write means the transport can no longer make progress.
             // Deinitialize connection.
             return err;
@@ -202,10 +197,10 @@ pub const ConnectionV2 = struct {
         return question;
     }
 
-    pub fn onMessage(self: *ConnectionV2, frame: []const u8) !void {
-        var msg = try capnp.Message.fromViewBytes(frame, self.allocator);
-        defer msg.deinit(self.allocator);
-        const message = try msg.getRootStruct(rpc.Message.Reader, rpc.Message.reader_trait);
+    pub fn onMessage(self: *ConnectionV2, byte_segments: []const []align(8) const u8) !void {
+        var segments = capnp.Segments{ .items = byte_segments };
+        const message = try segments.rootStruct(rpc.Message.Reader, rpc.Message.reader_trait);
+
         std.log.scoped(.capnp_rpc).debug("{s}: on message which {}", .{ self.log_ctx, message.which() });
 
         switch (message.which()) {
@@ -228,12 +223,11 @@ pub const ConnectionV2 = struct {
                     @panic("TODO send exception no bootstrap interface");
                 }
 
-                const buffer_size = comptime capnp.framedSize(&[_]capnp.Size{
-                    capnp.Size.ofStruct(rpc.Message.builder_trait),
-                    capnp.Size.ofStruct(rpc.Return.builder_trait),
-                    capnp.Size.ofStruct(rpc.Payload.builder_trait),
-                    capnp.Size.ofCompositeList(rpc.CapDescriptor.builder_trait, 1),
-                });
+                const buffer_size = comptime capnp.sizeOfStruct(rpc.Message.builder_trait) +
+                    capnp.sizeOfStruct(rpc.Return.builder_trait) +
+                    capnp.sizeOfStruct(rpc.Payload.builder_trait) +
+                    capnp.sizeOfCompositeList(rpc.CapDescriptor.builder_trait, 1);
+
                 var buffer: [buffer_size]u8 = undefined;
 
                 var response_builder = capnp.MessageBuilder.initBuffer(&buffer);
@@ -258,7 +252,7 @@ pub const ConnectionV2 = struct {
             .call => {
                 const call = (try message.call()).?;
 
-                self.onCall(&call, frame) catch |err| std.debug.panic("TODO {}", .{err});
+                self.onCall(&call, byte_segments) catch |err| std.debug.panic("TODO {}", .{err});
             },
             .@"return" => {
                 const returns = (try message.@"return"()).?;
@@ -322,7 +316,7 @@ pub const ConnectionV2 = struct {
         }
     }
 
-    fn onCall(self: *ConnectionV2, call: *const rpc.Call.Reader, frame: []const u8) !void {
+    fn onCall(self: *ConnectionV2, call: *const rpc.Call.Reader, frame: *const capnp.Segments) !void {
         const answer_id = call.questionId();
         const target = try call.target();
 

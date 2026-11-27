@@ -81,11 +81,15 @@ pub const VatId = struct {
         }
 
         pub fn fromReadContext(capnp_context: capnp.ReadContext) capnp.Error!@This() {
-            return @This().fromStructReader(try capnp.StructReader.fromReadContext(capnp_context));
+            return @This().fromStructReader(try capnp.StructReader.fromContext(capnp_context));
         }
 
         pub fn fromNull(capnp_context: capnp.ReadContext) @This() {
-            return @This().fromStructReader(capnp.StructReader.fromNull(capnp_context));
+            return @This().fromStructReader(.{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            });
         }
 
         pub fn side(self: @This()) _Root.Side {
@@ -93,8 +97,10 @@ pub const VatId = struct {
         }
     };
 
-    pub const reader_trait = capnp.ReaderTrait(@This().Reader){
-        .reader = @This().Reader.fromStructReader,
+    pub const reader_trait = capnp.ReaderCreatorTrait(@This().Reader){
+        .from_context = @This().Reader.fromReadContext,
+        .from_null = @This().Reader.fromNull,
+        .from_struct_reader = @This().Reader.fromStructReader,
     };
 
     pub const Builder = struct {
@@ -104,31 +110,37 @@ pub const VatId = struct {
             return .{ .builder = capnp_builder };
         }
 
-        pub fn fromBuildContext(capnp_context: capnp.BuildContext) @This() {
-            return .{ .builder = capnp.StructBuilder.fromBuildContext(capnp_context) };
+        pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
+        }
+
+        pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
+            return .{ .builder = .{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
         }
 
         pub fn asReader(self: @This()) _Root.VatId.Reader {
             return .{ .reader = self.builder.asReader() };
         }
 
-        pub fn copyFrom(self: @This(), source: _Root.VatId.Reader) void {
-            self.builder.copyContentFrom(source.reader) catch unreachable;
-        }
-
-        pub fn side(self: @This()) _Root.Side {
-            return @fromBackingInt(@intCast(self.builder.readIntField(u16, 0) ^ 0));
-        }
-
-        pub fn setSide(self: @This(), v: _Root.Side) void {
+        pub fn side(self: @This(), v: _Root.Side) void {
             self.builder.writeIntField(u16, 0, @intCast(@backingInt(v) ^ 0));
         }
     };
 
-    pub const builder_trait = capnp.BuilderTrait(@This().Builder){
-        .data_words = 1,
-        .ptr_words = 0,
-        .builder = @This().Builder.fromStructBuilder,
+    pub const builder_trait = capnp.BuilderCreatorTrait(@This().Builder, @This().Reader){
+        .from_null = @This().Builder.fromNull,
+        .from_context = @This().Builder.fromBuildContext,
+        .from_struct_builder = @This().Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 1,
+            .ptr_words = 0,
+        } },
+        .reader_trait = @This().reader_trait,
     };
 };
 
@@ -144,11 +156,15 @@ pub const ProvisionId = struct {
         }
 
         pub fn fromReadContext(capnp_context: capnp.ReadContext) capnp.Error!@This() {
-            return @This().fromStructReader(try capnp.StructReader.fromReadContext(capnp_context));
+            return @This().fromStructReader(try capnp.StructReader.fromContext(capnp_context));
         }
 
         pub fn fromNull(capnp_context: capnp.ReadContext) @This() {
-            return @This().fromStructReader(capnp.StructReader.fromNull(capnp_context));
+            return @This().fromStructReader(.{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            });
         }
 
         /// The ID from `JoinKeyPart`.
@@ -157,8 +173,10 @@ pub const ProvisionId = struct {
         }
     };
 
-    pub const reader_trait = capnp.ReaderTrait(@This().Reader){
-        .reader = @This().Reader.fromStructReader,
+    pub const reader_trait = capnp.ReaderCreatorTrait(@This().Reader){
+        .from_context = @This().Reader.fromReadContext,
+        .from_null = @This().Reader.fromNull,
+        .from_struct_reader = @This().Reader.fromStructReader,
     };
 
     pub const Builder = struct {
@@ -168,32 +186,38 @@ pub const ProvisionId = struct {
             return .{ .builder = capnp_builder };
         }
 
-        pub fn fromBuildContext(capnp_context: capnp.BuildContext) @This() {
-            return .{ .builder = capnp.StructBuilder.fromBuildContext(capnp_context) };
+        pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
+        }
+
+        pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
+            return .{ .builder = .{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
         }
 
         pub fn asReader(self: @This()) _Root.ProvisionId.Reader {
             return .{ .reader = self.builder.asReader() };
         }
 
-        pub fn copyFrom(self: @This(), source: _Root.ProvisionId.Reader) void {
-            self.builder.copyContentFrom(source.reader) catch unreachable;
-        }
-
         /// The ID from `JoinKeyPart`.
-        pub fn joinId(self: @This()) u32 {
-            return self.builder.readIntField(u32, 0) ^ 0;
-        }
-
-        pub fn setJoinId(self: @This(), v: u32) void {
+        pub fn joinId(self: @This(), v: u32) void {
             self.builder.writeIntField(u32, 0, v ^ 0);
         }
     };
 
-    pub const builder_trait = capnp.BuilderTrait(@This().Builder){
-        .data_words = 1,
-        .ptr_words = 0,
-        .builder = @This().Builder.fromStructBuilder,
+    pub const builder_trait = capnp.BuilderCreatorTrait(@This().Builder, @This().Reader){
+        .from_null = @This().Builder.fromNull,
+        .from_context = @This().Builder.fromBuildContext,
+        .from_struct_builder = @This().Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 1,
+            .ptr_words = 0,
+        } },
+        .reader_trait = @This().reader_trait,
     };
 };
 
@@ -209,16 +233,22 @@ pub const RecipientId = struct {
         }
 
         pub fn fromReadContext(capnp_context: capnp.ReadContext) capnp.Error!@This() {
-            return @This().fromStructReader(try capnp.StructReader.fromReadContext(capnp_context));
+            return @This().fromStructReader(try capnp.StructReader.fromContext(capnp_context));
         }
 
         pub fn fromNull(capnp_context: capnp.ReadContext) @This() {
-            return @This().fromStructReader(capnp.StructReader.fromNull(capnp_context));
+            return @This().fromStructReader(.{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            });
         }
     };
 
-    pub const reader_trait = capnp.ReaderTrait(@This().Reader){
-        .reader = @This().Reader.fromStructReader,
+    pub const reader_trait = capnp.ReaderCreatorTrait(@This().Reader){
+        .from_context = @This().Reader.fromReadContext,
+        .from_null = @This().Reader.fromNull,
+        .from_struct_reader = @This().Reader.fromStructReader,
     };
 
     pub const Builder = struct {
@@ -228,23 +258,33 @@ pub const RecipientId = struct {
             return .{ .builder = capnp_builder };
         }
 
-        pub fn fromBuildContext(capnp_context: capnp.BuildContext) @This() {
-            return .{ .builder = capnp.StructBuilder.fromBuildContext(capnp_context) };
+        pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
+        }
+
+        pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
+            return .{ .builder = .{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
         }
 
         pub fn asReader(self: @This()) _Root.RecipientId.Reader {
             return .{ .reader = self.builder.asReader() };
         }
-
-        pub fn copyFrom(self: @This(), source: _Root.RecipientId.Reader) void {
-            self.builder.copyContentFrom(source.reader) catch unreachable;
-        }
     };
 
-    pub const builder_trait = capnp.BuilderTrait(@This().Builder){
-        .data_words = 0,
-        .ptr_words = 0,
-        .builder = @This().Builder.fromStructBuilder,
+    pub const builder_trait = capnp.BuilderCreatorTrait(@This().Builder, @This().Reader){
+        .from_null = @This().Builder.fromNull,
+        .from_context = @This().Builder.fromBuildContext,
+        .from_struct_builder = @This().Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 0,
+            .ptr_words = 0,
+        } },
+        .reader_trait = @This().reader_trait,
     };
 };
 
@@ -260,16 +300,22 @@ pub const ThirdPartyCapId = struct {
         }
 
         pub fn fromReadContext(capnp_context: capnp.ReadContext) capnp.Error!@This() {
-            return @This().fromStructReader(try capnp.StructReader.fromReadContext(capnp_context));
+            return @This().fromStructReader(try capnp.StructReader.fromContext(capnp_context));
         }
 
         pub fn fromNull(capnp_context: capnp.ReadContext) @This() {
-            return @This().fromStructReader(capnp.StructReader.fromNull(capnp_context));
+            return @This().fromStructReader(.{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            });
         }
     };
 
-    pub const reader_trait = capnp.ReaderTrait(@This().Reader){
-        .reader = @This().Reader.fromStructReader,
+    pub const reader_trait = capnp.ReaderCreatorTrait(@This().Reader){
+        .from_context = @This().Reader.fromReadContext,
+        .from_null = @This().Reader.fromNull,
+        .from_struct_reader = @This().Reader.fromStructReader,
     };
 
     pub const Builder = struct {
@@ -279,23 +325,33 @@ pub const ThirdPartyCapId = struct {
             return .{ .builder = capnp_builder };
         }
 
-        pub fn fromBuildContext(capnp_context: capnp.BuildContext) @This() {
-            return .{ .builder = capnp.StructBuilder.fromBuildContext(capnp_context) };
+        pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
+        }
+
+        pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
+            return .{ .builder = .{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
         }
 
         pub fn asReader(self: @This()) _Root.ThirdPartyCapId.Reader {
             return .{ .reader = self.builder.asReader() };
         }
-
-        pub fn copyFrom(self: @This(), source: _Root.ThirdPartyCapId.Reader) void {
-            self.builder.copyContentFrom(source.reader) catch unreachable;
-        }
     };
 
-    pub const builder_trait = capnp.BuilderTrait(@This().Builder){
-        .data_words = 0,
-        .ptr_words = 0,
-        .builder = @This().Builder.fromStructBuilder,
+    pub const builder_trait = capnp.BuilderCreatorTrait(@This().Builder, @This().Reader){
+        .from_null = @This().Builder.fromNull,
+        .from_context = @This().Builder.fromBuildContext,
+        .from_struct_builder = @This().Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 0,
+            .ptr_words = 0,
+        } },
+        .reader_trait = @This().reader_trait,
     };
 };
 
@@ -340,11 +396,15 @@ pub const JoinKeyPart = struct {
         }
 
         pub fn fromReadContext(capnp_context: capnp.ReadContext) capnp.Error!@This() {
-            return @This().fromStructReader(try capnp.StructReader.fromReadContext(capnp_context));
+            return @This().fromStructReader(try capnp.StructReader.fromContext(capnp_context));
         }
 
         pub fn fromNull(capnp_context: capnp.ReadContext) @This() {
-            return @This().fromStructReader(capnp.StructReader.fromNull(capnp_context));
+            return @This().fromStructReader(.{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            });
         }
 
         /// A number identifying this join, chosen by the sender.  May be reused once `Finish` messages are
@@ -364,8 +424,10 @@ pub const JoinKeyPart = struct {
         }
     };
 
-    pub const reader_trait = capnp.ReaderTrait(@This().Reader){
-        .reader = @This().Reader.fromStructReader,
+    pub const reader_trait = capnp.ReaderCreatorTrait(@This().Reader){
+        .from_context = @This().Reader.fromReadContext,
+        .from_null = @This().Reader.fromNull,
+        .from_struct_reader = @This().Reader.fromStructReader,
     };
 
     pub const Builder = struct {
@@ -375,51 +437,49 @@ pub const JoinKeyPart = struct {
             return .{ .builder = capnp_builder };
         }
 
-        pub fn fromBuildContext(capnp_context: capnp.BuildContext) @This() {
-            return .{ .builder = capnp.StructBuilder.fromBuildContext(capnp_context) };
+        pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
+        }
+
+        pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
+            return .{ .builder = .{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
         }
 
         pub fn asReader(self: @This()) _Root.JoinKeyPart.Reader {
             return .{ .reader = self.builder.asReader() };
         }
 
-        pub fn copyFrom(self: @This(), source: _Root.JoinKeyPart.Reader) void {
-            self.builder.copyContentFrom(source.reader) catch unreachable;
-        }
-
         /// A number identifying this join, chosen by the sender.  May be reused once `Finish` messages are
         /// sent corresponding to all of the `Join` messages.
-        pub fn joinId(self: @This()) u32 {
-            return self.builder.readIntField(u32, 0) ^ 0;
-        }
-
-        pub fn setJoinId(self: @This(), v: u32) void {
+        pub fn joinId(self: @This(), v: u32) void {
             self.builder.writeIntField(u32, 0, v ^ 0);
         }
 
         /// The number of capabilities to be joined.
-        pub fn partCount(self: @This()) u16 {
-            return self.builder.readIntField(u16, 2) ^ 0;
-        }
-
-        pub fn setPartCount(self: @This(), v: u16) void {
+        pub fn partCount(self: @This(), v: u16) void {
             self.builder.writeIntField(u16, 2, v ^ 0);
         }
 
         /// Which part this request targets -- a number in the range [0, partCount).
-        pub fn partNum(self: @This()) u16 {
-            return self.builder.readIntField(u16, 3) ^ 0;
-        }
-
-        pub fn setPartNum(self: @This(), v: u16) void {
+        pub fn partNum(self: @This(), v: u16) void {
             self.builder.writeIntField(u16, 3, v ^ 0);
         }
     };
 
-    pub const builder_trait = capnp.BuilderTrait(@This().Builder){
-        .data_words = 1,
-        .ptr_words = 0,
-        .builder = @This().Builder.fromStructBuilder,
+    pub const builder_trait = capnp.BuilderCreatorTrait(@This().Builder, @This().Reader){
+        .from_null = @This().Builder.fromNull,
+        .from_context = @This().Builder.fromBuildContext,
+        .from_struct_builder = @This().Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 1,
+            .ptr_words = 0,
+        } },
+        .reader_trait = @This().reader_trait,
     };
 };
 
@@ -434,11 +494,15 @@ pub const JoinResult = struct {
         }
 
         pub fn fromReadContext(capnp_context: capnp.ReadContext) capnp.Error!@This() {
-            return @This().fromStructReader(try capnp.StructReader.fromReadContext(capnp_context));
+            return @This().fromStructReader(try capnp.StructReader.fromContext(capnp_context));
         }
 
         pub fn fromNull(capnp_context: capnp.ReadContext) @This() {
-            return @This().fromStructReader(capnp.StructReader.fromNull(capnp_context));
+            return @This().fromStructReader(.{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            });
         }
 
         /// Matches `JoinKeyPart`.
@@ -450,17 +514,19 @@ pub const JoinResult = struct {
         /// implements the join by waiting for all the `JoinKeyParts` and then performing its own join on
         /// them, then going back and answering all the join requests afterwards.
         pub fn succeeded(self: @This()) bool {
-            return self.reader.readBoolField(32) != false;
+            return self.reader.readBoolField(4, 0) != false;
         }
 
         /// One of the JoinResults will have a non-null `cap` which is the joined capability.
         pub fn cap(self: @This()) capnp.Error!capnp.AnyPointerReader {
-            return try self.reader.readPtrField(capnp.AnyPointerReader, 0);
+            return try self.reader.readPtrField(capnp.AnyPointerReader, capnp.AnyPointerReader.creator_trait, 0);
         }
     };
 
-    pub const reader_trait = capnp.ReaderTrait(@This().Reader){
-        .reader = @This().Reader.fromStructReader,
+    pub const reader_trait = capnp.ReaderCreatorTrait(@This().Reader){
+        .from_context = @This().Reader.fromReadContext,
+        .from_null = @This().Reader.fromNull,
+        .from_struct_reader = @This().Reader.fromStructReader,
     };
 
     pub const Builder = struct {
@@ -470,51 +536,49 @@ pub const JoinResult = struct {
             return .{ .builder = capnp_builder };
         }
 
-        pub fn fromBuildContext(capnp_context: capnp.BuildContext) @This() {
-            return .{ .builder = capnp.StructBuilder.fromBuildContext(capnp_context) };
+        pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
+        }
+
+        pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
+            return .{ .builder = .{
+                .context = capnp_context,
+                .data_words = 0,
+                .ptr_words = 0,
+            } };
         }
 
         pub fn asReader(self: @This()) _Root.JoinResult.Reader {
             return .{ .reader = self.builder.asReader() };
         }
 
-        pub fn copyFrom(self: @This(), source: _Root.JoinResult.Reader) void {
-            self.builder.copyContentFrom(source.reader) catch unreachable;
-        }
-
         /// Matches `JoinKeyPart`.
-        pub fn joinId(self: @This()) u32 {
-            return self.builder.readIntField(u32, 0) ^ 0;
-        }
-
-        pub fn setJoinId(self: @This(), v: u32) void {
+        pub fn joinId(self: @This(), v: u32) void {
             self.builder.writeIntField(u32, 0, v ^ 0);
         }
 
         /// All JoinResults in the set will have the same value for `succeeded`.  The receiver actually
         /// implements the join by waiting for all the `JoinKeyParts` and then performing its own join on
         /// them, then going back and answering all the join requests afterwards.
-        pub fn succeeded(self: @This()) bool {
-            return self.builder.readBoolField(32) != false;
-        }
-
-        pub fn setSucceeded(self: @This(), v: bool) void {
-            self.builder.writeBoolField(32, v != false);
+        pub fn succeeded(self: @This(), v: bool) void {
+            self.builder.writeBoolField(4, 0, v != false);
         }
 
         /// One of the JoinResults will have a non-null `cap` which is the joined capability.
-        pub fn cap(self: @This()) capnp.AnyPointerBuilder {
-            return self.builder.buildPtrField(capnp.AnyPointerBuilder, 0);
-        }
-
-        pub fn setCap(self: @This()) capnp.AnyPointerBuilder {
-            return self.builder.buildPtrField(capnp.AnyPointerBuilder, 0);
+        pub fn cap(self: @This()) capnp.BuildError!capnp.AnyPointerBuilder {
+            return try self.builder.getOrInitPtrField(0, capnp.AnyPointerBuilder, capnp.AnyPointerReader, capnp.AnyPointerBuilder.creator_trait);
         }
     };
 
-    pub const builder_trait = capnp.BuilderTrait(@This().Builder){
-        .data_words = 1,
-        .ptr_words = 1,
-        .builder = @This().Builder.fromStructBuilder,
+    pub const builder_trait = capnp.BuilderCreatorTrait(@This().Builder, @This().Reader){
+        .from_null = @This().Builder.fromNull,
+        .from_context = @This().Builder.fromBuildContext,
+        .from_struct_builder = @This().Builder.fromStructBuilder,
+        .ptr = capnp.Ptr{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 1,
+            .ptr_words = 1,
+        } },
+        .reader_trait = @This().reader_trait,
     };
 };
