@@ -64,7 +64,7 @@ pub fn segmentsFromFile(file: std.Io.File, io: std.Io, buffer_user: *[]align(8) 
     buffer_user.* = @alignCast(buffer);
     _ = try file.readPositionalAll(io, buffer, 0);
 
-    const count = capnp.Deserializer.readSegmentCount(@alignCast(buffer));
+    const count = try capnp.Deserializer.readSegmentCount(@alignCast(buffer));
     var segments = try allocator.alloc([]align(8) const u8, count);
 
     try capnp.Deserializer.parse(@alignCast(buffer), &segments);
@@ -200,7 +200,7 @@ const OneWord = struct {
         builder: capnp.StructBuilder,
 
         pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(context) };
         }
 
         pub fn fromStructBuilder(builder: capnp.StructBuilder) Builder {
@@ -344,7 +344,7 @@ const ByteListHolder = struct {
         }
 
         pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(context) };
         }
 
         pub fn fromNull(context: capnp.BuildContext) Builder {
@@ -355,8 +355,8 @@ const ByteListHolder = struct {
             } };
         }
 
-        pub fn getBytes(self: Builder) capnp.ListBuilder(u8) {
-            return self.builder.getOrInitPtrField(
+        pub fn getBytes(self: Builder) capnp.BuildError!capnp.ListBuilder(u8) {
+            return try self.builder.getOrInitPtrField(
                 0,
                 capnp.ListBuilder(u8),
                 capnp.ListReader(u8),
@@ -423,7 +423,7 @@ const ItemListHolder = struct {
         }
 
         pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(context) };
         }
 
         pub fn fromNull(context: capnp.BuildContext) Builder {
@@ -436,8 +436,8 @@ const ItemListHolder = struct {
 
         pub fn getItems(
             self: Builder,
-        ) capnp.CompositeListBuilder(OneWord.Builder, OneWord.Reader, OneWord.builder_trait) {
-            return self.builder.getOrInitPtrField(
+        ) capnp.BuildError!capnp.CompositeListBuilder(OneWord.Builder, OneWord.Reader, OneWord.builder_trait) {
+            return try self.builder.getOrInitPtrField(
                 0,
                 capnp.CompositeListBuilder(OneWord.Builder, OneWord.Reader, OneWord.builder_trait),
                 capnp.CompositeListReader(OneWord.Reader, OneWord.reader_trait),
@@ -494,7 +494,7 @@ const Empty = struct {
         }
 
         pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(context) };
         }
 
         pub fn fromNull(context: capnp.BuildContext) Builder {
@@ -570,7 +570,7 @@ fn Box(comptime trait: anytype) type {
             }
 
             pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(context) };
             }
 
             pub fn fromNull(context: capnp.BuildContext) @This() {
@@ -581,7 +581,7 @@ fn Box(comptime trait: anytype) type {
                 } };
             }
 
-            pub fn value(self: @This()) B {
+            pub fn value(self: @This()) capnp.BuildError!B {
                 return self.builder.getOrInitPtrField(0, B, R, trait);
             }
         };
@@ -688,7 +688,7 @@ const PointerHolder = struct {
         }
 
         pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!Builder {
-            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(context) };
         }
 
         pub fn fromNull(context: capnp.BuildContext) Builder {
@@ -699,8 +699,8 @@ const PointerHolder = struct {
             } };
         }
 
-        fn listBuilder(self: Builder, ptr_no: u32) capnp.AnyPointerListBuilder {
-            return self.builder.getOrInitPtrField(
+        fn listBuilder(self: Builder, ptr_no: u32) capnp.BuildError!capnp.AnyPointerListBuilder {
+            return try self.builder.getOrInitPtrField(
                 ptr_no,
                 capnp.AnyPointerListBuilder,
                 capnp.AnyPointerListReader,
@@ -708,20 +708,20 @@ const PointerHolder = struct {
             );
         }
 
-        pub fn interfaces(self: Builder) capnp.AnyPointerListBuilder {
+        pub fn interfaces(self: Builder) capnp.BuildError!capnp.AnyPointerListBuilder {
             return self.listBuilder(0);
         }
 
-        pub fn texts(self: Builder) capnp.AnyPointerListBuilder {
+        pub fn texts(self: Builder) capnp.BuildError!capnp.AnyPointerListBuilder {
             return self.listBuilder(1);
         }
 
-        pub fn anyPointers(self: Builder) capnp.AnyPointerListBuilder {
+        pub fn anyPointers(self: Builder) capnp.BuildError!capnp.AnyPointerListBuilder {
             return self.listBuilder(2);
         }
 
-        pub fn numbers(self: Builder) capnp.ListBuilder(u32) {
-            return self.builder.getOrInitPtrField(
+        pub fn numbers(self: Builder) capnp.BuildError!capnp.ListBuilder(u32) {
+            return try self.builder.getOrInitPtrField(
                 3,
                 capnp.ListBuilder(u32),
                 capnp.ListReader(u32),
@@ -791,7 +791,7 @@ const Record = struct {
         }
 
         pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!Builder {
-            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(context) };
         }
 
         pub fn fromNull(context: capnp.BuildContext) Builder {
@@ -806,11 +806,11 @@ const Record = struct {
             self.builder.writeIntField(u32, 0, v);
         }
 
-        pub fn name(self: Builder, v: [:0]const u8) capnp.Error!void {
+        pub fn name(self: Builder, v: [:0]const u8) capnp.BuildError!void {
             try self.builder.writeStringField(0, v);
         }
 
-        pub fn blob(self: Builder, v: []const u8) capnp.Error!void {
+        pub fn blob(self: Builder, v: []const u8) capnp.BuildError!void {
             try self.builder.writeDataField(1, v);
         }
     };
@@ -868,7 +868,7 @@ const RecordListHolder = struct {
         }
 
         pub fn fromBuildContext(context: capnp.BuildContext) capnp.Error!Builder {
-            return .{ .builder = capnp.StructBuilder.fromContext(context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(context) };
         }
 
         pub fn fromNull(context: capnp.BuildContext) Builder {
@@ -881,8 +881,8 @@ const RecordListHolder = struct {
 
         pub fn records(
             self: Builder,
-        ) capnp.CompositeListBuilder(Record.Builder, Record.Reader, Record.builder_trait) {
-            return self.builder.getOrInitPtrField(
+        ) capnp.BuildError!capnp.CompositeListBuilder(Record.Builder, Record.Reader, Record.builder_trait) {
+            return try self.builder.getOrInitPtrField(
                 0,
                 capnp.CompositeListBuilder(Record.Builder, Record.Reader, Record.builder_trait),
                 capnp.CompositeListReader(Record.Reader, Record.reader_trait),
@@ -911,7 +911,7 @@ const RecordListHolder = struct {
 };
 
 test "BUG: writeBoolField preserves sibling bits" {
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     const value = try store.rootStruct(OneWord.Builder, OneWord.Reader, OneWord.builder_trait);
@@ -925,7 +925,7 @@ test "BUG: writeBoolField preserves sibling bits" {
 }
 
 test "BUG: root struct larger than one segment must round-trip" {
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     var value = try store.rootStruct(BigStruct.Builder, BigStruct.Reader, BigStruct.builder_trait);
@@ -951,13 +951,13 @@ test "BUG: root struct larger than one segment must round-trip" {
 
 test "BUG: empty lists round-trip at the end of a segment" {
     {
-        var store = capnp.SegmentStore.init(testing.allocator, 65536);
+        var store = try capnp.SegmentStore.init(testing.allocator, 65536);
         defer store.deinit();
 
         var holder = try store.rootStruct(ByteListHolder.Builder, ByteListHolder.Reader, ByteListHolder.builder_trait);
 
-        var bytes = holder.getBytes();
-        bytes.init(0);
+        var bytes = try holder.getBytes();
+        try bytes.init(0);
 
         const segments = store.asSegements();
         const reader = try ByteListHolder.Reader.fromReadContext(segments.root());
@@ -966,13 +966,13 @@ test "BUG: empty lists round-trip at the end of a segment" {
     }
 
     {
-        var store = capnp.SegmentStore.init(testing.allocator, 65536);
+        var store = try capnp.SegmentStore.init(testing.allocator, 65536);
         defer store.deinit();
 
         var holder = try store.rootStruct(ItemListHolder.Builder, ItemListHolder.Reader, ItemListHolder.builder_trait);
 
-        var items = holder.getItems();
-        items.init(0);
+        var items = try holder.getItems();
+        try items.init(0);
 
         const segments = store.asSegements();
         const reader = try ItemListHolder.Reader.fromReadContext(segments.root());
@@ -982,7 +982,7 @@ test "BUG: empty lists round-trip at the end of a segment" {
 }
 
 test "BUG: empty struct is encoded with offset -1" {
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     _ = try store.rootStruct(Empty.Builder, Empty.Reader, Empty.builder_trait);
@@ -1000,14 +1000,14 @@ test "BUG: empty struct is encoded with offset -1" {
 }
 
 test "regresion: byte list that crosses a segment must round-trip" {
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     {
         var holder = try store.rootStruct(ByteListHolder.Builder, ByteListHolder.Reader, ByteListHolder.builder_trait);
 
-        var list = holder.getBytes();
-        list.init(100_000);
+        var list = try holder.getBytes();
+        try list.init(100_000);
 
         list.set(0, 0x12);
         list.set(99_999, 0x34);
@@ -1113,11 +1113,11 @@ test "readBoolField must mask the requested bit" {
 }
 
 test "BUG: alloc must allow an allocation that exactly fits a segment" {
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     // minus one becuase root() always reserve space for the root pointer.
-    _ = store.root().alloc(0, 8192 - 1);
+    _ = try (store.root()).alloc(0, 8192 - 1);
 
     try testing.expectEqual(@as(usize, 1), store.segments.items.len);
 }
@@ -1335,7 +1335,7 @@ test "double-far pointer to a list resolves to its content" {
 test "generic struct scaffold round-trip" {
     const OneWordBox = Box(OneWord.builder_trait);
 
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     var box = try store.rootStruct(
@@ -1343,7 +1343,7 @@ test "generic struct scaffold round-trip" {
         OneWordBox.Reader,
         OneWordBox.builder_trait,
     );
-    var item = box.value();
+    var item = try box.value();
     item.value(0xdead_beef);
 
     const segments = store.asSegements();
@@ -1356,11 +1356,11 @@ test "generic struct scaffold round-trip" {
 test "generic Text wrapper round-trip" {
     const TextBox = Box(capnp.Text.builder_trait);
 
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     var box = try store.rootStruct(TextBox.Builder, TextBox.Reader, TextBox.builder_trait);
-    var text = box.value();
+    var text = try box.value();
     try text.text("hello");
 
     const segments = store.asSegements();
@@ -1375,11 +1375,11 @@ test "generic Data wrapper round-trip" {
     const DataFrame = Box(capnp.Data.builder_trait);
     const bytes = [_]u8{ 1, 2, 3, 4 };
 
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     var box = try store.rootStruct(DataFrame.Builder, DataFrame.Reader, DataFrame.builder_trait);
-    var data = box.value();
+    var data = try box.value();
     try data.setData(&bytes);
 
     const segments = store.asSegements();
@@ -1391,7 +1391,7 @@ test "generic Data wrapper round-trip" {
 }
 
 test "pointer lists round-trip" {
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     var holder = try store.rootStruct(
@@ -1400,26 +1400,26 @@ test "pointer lists round-trip" {
         PointerHolder.builder_trait,
     );
 
-    var interfaces = holder.interfaces();
-    interfaces.init(2);
+    var interfaces = try holder.interfaces();
+    try interfaces.init(2);
     interfaces.get(0).capability(3);
     interfaces.get(1).capability(7);
 
-    var texts = holder.texts();
-    texts.init(2);
+    var texts = try holder.texts();
+    try texts.init(2);
     try texts.get(0).text("hello");
     try texts.get(1).text("world");
 
-    var any_pointers = holder.anyPointers();
-    any_pointers.init(3);
+    var any_pointers = try holder.anyPointers();
+    try any_pointers.init(3);
     try any_pointers.get(0).data(&[_]u8{ 1, 2, 3 });
 
-    var numbers = any_pointers.get(1).list(u32);
-    numbers.init(2);
+    var numbers = try any_pointers.get(1).list(u32);
+    try numbers.init(2);
     numbers.set(0, 10);
     numbers.set(1, 20);
 
-    const item = any_pointers.get(2).@"struct"(
+    const item = try any_pointers.get(2).@"struct"(
         OneWord.Builder,
         OneWord.Reader,
         OneWord.builder_trait,
@@ -1453,7 +1453,7 @@ test "pointer lists round-trip" {
 }
 
 test "BUG: builder getOrInit resolves existing primitive list" {
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     var holder = try store.rootStruct(
@@ -1462,13 +1462,13 @@ test "BUG: builder getOrInit resolves existing primitive list" {
         PointerHolder.builder_trait,
     );
 
-    var numbers = holder.numbers();
-    numbers.init(3);
+    var numbers = try holder.numbers();
+    try numbers.init(3);
     numbers.set(0, 11);
     numbers.set(1, 22);
     numbers.set(2, 33);
 
-    var existing = holder.numbers();
+    var existing = try holder.numbers();
     try testing.expectEqual(@as(u29, 3), existing.length);
     try testing.expectEqual(@as(u29, 11), existing.asReader().get(0));
     try testing.expectEqual(@as(u29, 22), existing.asReader().get(1));
@@ -1481,7 +1481,7 @@ test "BUG: builder getOrInit resolves existing primitive list" {
 }
 
 test "BUG: builder getOrInit resolves existing composite list" {
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     var holder = try store.rootStruct(
@@ -1490,8 +1490,8 @@ test "BUG: builder getOrInit resolves existing composite list" {
         RecordListHolder.builder_trait,
     );
 
-    var records = holder.records();
-    records.init(2);
+    var records = try holder.records();
+    try records.init(2);
 
     const first = records.set(0);
     first.value(0x1111);
@@ -1503,7 +1503,7 @@ test "BUG: builder getOrInit resolves existing composite list" {
     try second.name("second");
     try second.blob(&.{0xcc});
 
-    var existing = holder.records();
+    var existing = try holder.records();
     var existing_reader = existing.asReader();
     try testing.expectEqual(@as(u29, 2), existing.length);
     try testing.expectEqual(0x1111, existing_reader.get(0).value());
@@ -1525,7 +1525,7 @@ test "BUG: builder getOrInit resolves existing composite list" {
 }
 
 test "BUG: builder getOrInit resolves existing pointer list" {
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     var holder = try store.rootStruct(
@@ -1534,24 +1534,24 @@ test "BUG: builder getOrInit resolves existing pointer list" {
         PointerHolder.builder_trait,
     );
 
-    var texts = holder.texts();
-    texts.init(2);
+    var texts = try holder.texts();
+    try texts.init(2);
     try texts.get(0).text("hellow");
     try texts.get(1).text("world");
 
-    var interfaces = holder.interfaces();
-    interfaces.init(2);
+    var interfaces = try holder.interfaces();
+    try interfaces.init(2);
     interfaces.get(0).capability(3);
     interfaces.get(1).capability(7);
 
-    var existing_texts = holder.texts();
+    var existing_texts = try holder.texts();
     try testing.expectEqual(@as(u29, 2), existing_texts.length);
 
     const texts_reader = existing_texts.asReader();
     try testing.expectEqualStrings("hellow", try (try texts_reader.get(0)).asText());
     try testing.expectEqualStrings("world", try (try texts_reader.get(1)).asText());
 
-    var existing_interfaces = holder.interfaces();
+    var existing_interfaces = try holder.interfaces();
     try testing.expectEqual(@as(u29, 2), existing_interfaces.length);
 
     const interfaces_reader = existing_interfaces.asReader();
@@ -1569,14 +1569,14 @@ test "BUG: builder getOrInit resolves existing pointer list" {
 test "BUG: Text builder getOrInit resolves existing text" {
     const TextBox = Box(capnp.Text.builder_trait);
 
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     var box = try store.rootStruct(TextBox.Builder, TextBox.Reader, TextBox.builder_trait);
-    var text = box.value();
+    var text = try box.value();
     try text.text("hello");
 
-    var existing = box.value();
+    var existing = try box.value();
     const existing_reader = existing.asReader();
     try testing.expectEqual(@as(u29, 6), existing_reader.length());
     try testing.expectEqualStrings("hello", try existing_reader.string());
@@ -1586,14 +1586,14 @@ test "BUG: Data builder getOrInit resolves existing data" {
     const DataFrame = Box(capnp.Data.builder_trait);
     const bytes = [_]u8{ 1, 2, 3, 4 };
 
-    var store = capnp.SegmentStore.init(testing.allocator, 65536);
+    var store = try capnp.SegmentStore.init(testing.allocator, 65536);
     defer store.deinit();
 
     var box = try store.rootStruct(DataFrame.Builder, DataFrame.Reader, DataFrame.builder_trait);
-    var data = box.value();
+    var data = try box.value();
     try data.setData(&bytes);
 
-    var existing = box.value();
+    var existing = try box.value();
     const existing_reader = existing.asReader();
     try testing.expectEqual(@as(u29, bytes.len), existing_reader.length());
     try testing.expectEqualSlices(u8, &bytes, try existing_reader.data());
@@ -1623,5 +1623,148 @@ test "BUG: composite list element count must be equal to list pointer words coun
     try testing.expectError(
         error.InvalidPointer,
         s.readPtrField(ListT, ListT.creator_trait, 0),
+    );
+}
+
+test "BUG: getOrInitPtrField rejects a field outside the struct" {
+    {
+        // Old struct: one data word, no pointer words.
+        var store = try capnp.SegmentStore.init(testing.allocator, 256);
+        defer store.deinit();
+
+        const root = store.root();
+        const content = try root.writePtr(.{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 1,
+            .ptr_words = 0,
+        } });
+        content.writeInt(u64, 0, 0);
+
+        const s = try capnp.StructBuilder.fromContext(store.root());
+        try testing.expectEqual(@as(u16, 1), s.data_words);
+        try testing.expectEqual(@as(u16, 0), s.ptr_words);
+
+        try testing.expectError(error.StructTooSmall, s.getOrInitPtrField(
+            0,
+            capnp.ListBuilder(u8),
+            capnp.ListReader(u8),
+            capnp.ListBuilder(u8).creator_trait,
+        ));
+
+        // The data word must not have been repurposed as a list pointer.
+        try testing.expectEqual(
+            @as(u64, 0),
+            std.mem.readInt(u64, store.segments.items[0][8..16], .little),
+        );
+    }
+
+    {
+        // Old struct: no data words, one pointer word. A new field would have
+        // ptr_no 1, but only ptr_no 0 exists.
+        var store = try capnp.SegmentStore.init(testing.allocator, 256);
+        defer store.deinit();
+
+        const root = store.root();
+        const content = try root.writePtr(.{ .@"struct" = .{
+            .offset_words = 0,
+            .data_words = 0,
+            .ptr_words = 1,
+        } });
+        content.writeInt(u64, 0, 0);
+
+        const s = try capnp.StructBuilder.fromContext(store.root());
+        try testing.expectEqual(@as(u16, 0), s.data_words);
+        try testing.expectEqual(@as(u16, 1), s.ptr_words);
+
+        try testing.expectError(error.StructTooSmall, s.getOrInitPtrField(
+            1,
+            capnp.ListBuilder(u8),
+            capnp.ListReader(u8),
+            capnp.ListBuilder(u8).creator_trait,
+        ));
+
+        try testing.expectEqual(
+            @as(u64, 0),
+            std.mem.readInt(u64, store.segments.items[0][8..16], .little),
+        );
+    }
+}
+
+test "BUG: allocation failures return OutOfMemory" {
+    {
+        var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+        try testing.expectError(
+            error.OutOfMemory,
+            capnp.SegmentStore.init(failing.allocator(), 64),
+        );
+    }
+
+    {
+        // Let the three SegmentStore.init allocations succeed, then fail the
+        // next allocation when the root struct needs a second segment.
+        var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 3 });
+        var store = try capnp.SegmentStore.init(failing.allocator(), 8);
+        defer store.deinit();
+
+        try testing.expectError(
+            error.OutOfMemory,
+            store.rootStruct(OneWord.Builder, OneWord.Reader, OneWord.builder_trait),
+        );
+    }
+
+    {
+        var store = try capnp.SegmentStore.init(testing.allocator, 16);
+        defer store.deinit();
+
+        var holder = try store.rootStruct(ByteListHolder.Builder, ByteListHolder.Reader, ByteListHolder.builder_trait);
+        var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+        store.allocator = failing.allocator();
+
+        var bytes = try holder.getBytes();
+        try testing.expectError(error.OutOfMemory, bytes.init(4));
+    }
+}
+
+test "BUG: builder init returns AlreadyInitialized" {
+    var store = try capnp.SegmentStore.init(testing.allocator, 256);
+    defer store.deinit();
+
+    var holder = try store.rootStruct(ByteListHolder.Builder, ByteListHolder.Reader, ByteListHolder.builder_trait);
+    var bytes = try holder.getBytes();
+    try bytes.init(4);
+    try testing.expectError(error.AlreadyInitialized, bytes.init(4));
+}
+
+test "BUG: builder getOrInit returns TypeMismatch instead of panicking" {
+    var store = try capnp.SegmentStore.init(testing.allocator, 256);
+    defer store.deinit();
+
+    const root = store.root();
+    const content = try root.writePtr(.{ .@"struct" = .{
+        .offset_words = 0,
+        .data_words = 0,
+        .ptr_words = 1,
+    } });
+    _ = try content.writePtr(.{ .list = .{
+        .offset_words = 0,
+        .element_size = 2,
+        .elements_or_words = 4,
+    } });
+
+    const s = try capnp.StructBuilder.fromContext(store.root());
+    try testing.expectError(error.TypeMismatch, s.getOrInitPtrField(
+        0,
+        OneWord.Builder,
+        OneWord.Reader,
+        OneWord.builder_trait,
+    ));
+}
+
+test "BUG: oversized segment count is rejected" {
+    var bytes: [8]u8 align(8) = undefined;
+    @memset(&bytes, 0xff);
+    try testing.expectError(
+        error.InvalidSegmentCount,
+        capnp.Deserializer.readSegmentCount(&bytes),
     );
 }

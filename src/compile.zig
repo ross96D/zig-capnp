@@ -176,7 +176,7 @@ pub fn collectSourceInfo(
 pub fn Refactor(comptime W: type) type {
     return struct {
         const WriterType = W;
-        const E = W.Error || capnp.Error || std.mem.Allocator.Error || error{ NodeNotFound, UnknownImport, UnsupportedGenericBinding };
+        const E = W.Error || capnp.BuildError || capnp.SerializationError || error{ NodeNotFound, UnknownImport, UnsupportedGenericBinding };
         const Self = @This();
 
         pub const Indenter = struct {
@@ -369,14 +369,7 @@ pub fn Refactor(comptime W: type) type {
                 switch (field.which()) {
                     .slot => {
                         const typ = try field.slot().?.type();
-                        const with_error = if (gt == .builder)
-                            switch (typ.which()) {
-                                .anyPointer => isParameterType(typ),
-                                .interface => false,
-                                else => true,
-                            }
-                        else
-                            true;
+                        const with_error = true;
                         try ctx.writer.writeAll("pub fn ");
                         try writeReplaceKeyword(name, ctx.writer);
                         try ctx.writer.writeAll("(self: @This()) ");
@@ -572,7 +565,7 @@ pub fn Refactor(comptime W: type) type {
             if (with_error) {
                 switch (reader.which()) {
                     .list, .data, .text, .@"struct", .anyPointer, .interface => {
-                        try ctx.writer.writeAll(if (gt == .builder_getter) "capnp.Error!" else "capnp.Error!");
+                        try ctx.writer.writeAll(if (gt == .builder_getter) "capnp.BuildError!" else "capnp.Error!");
                     },
                     else => {},
                 }
@@ -1514,7 +1507,7 @@ pub fn Refactor(comptime W: type) type {
                     try ctx.writer.writeAll("pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {\n");
                     ctx.indenter.inc();
                     try ctx.writeIndent();
-                    try ctx.writer.writeAll("return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };\n");
+                    try ctx.writer.writeAll("return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };\n");
                     ctx.indenter.dec();
                     try ctx.writeIndent();
                     try ctx.writer.writeAll("}\n\n");
@@ -1655,21 +1648,21 @@ pub fn Refactor(comptime W: type) type {
             source: capnp.AnyPointerReader,
             doc: ?[]const u8,
         ) E!void {
-            var store = capnp.SegmentStore.init(ctx.allocator, 65536);
+            var store = try capnp.SegmentStore.init(ctx.allocator, 65536);
             defer store.deinit();
 
-            const anyptr = store.rootStruct(
+            const anyptr = try store.rootStruct(
                 capnp.AnyPointerBuilder,
                 capnp.AnyPointerReader,
                 capnp.AnyPointerBuilder.creator_trait,
-            ) catch @panic("TODO?");
+            );
             try anyptr.copyFrom(source);
 
             const size = store.serializedSize();
             const bytes = try ctx.allocator.alignedAlloc(u8, .@"8", size);
             defer ctx.allocator.free(bytes);
 
-            _ = capnp.Serializer.serialize(&store.asSegements(), bytes) catch unreachable;
+            _ = try capnp.Serializer.serialize(&store.asSegements(), bytes);
             const segment_count = store.asSegements().items.len;
             const data_start = std.mem.alignForward(usize, 4 + 4 * segment_count, 8);
 
@@ -1930,7 +1923,7 @@ pub fn Refactor(comptime W: type) type {
                                 if (try typeParameterName(ctx, t)) |name| {
                                     defer ctx.allocator.free(name);
                                     if (gt == .builder) {
-                                        try ctx.writer.print("return self.builder.getOrInitPtrField({d}, ", .{slot.offset()});
+                                        try ctx.writer.print("return try self.builder.getOrInitPtrField({d}, ", .{slot.offset()});
                                         try writeReplaceKeyword(name, ctx.writer);
                                         try ctx.writer.writeAll(".Builder, ");
                                         try writeReplaceKeyword(name, ctx.writer);
@@ -1950,7 +1943,7 @@ pub fn Refactor(comptime W: type) type {
                             }
 
                             if (gt == .builder) {
-                                try ctx.writer.print("return self.builder.getOrInitPtrField({d}, ", .{slot.offset()});
+                                try ctx.writer.print("return try self.builder.getOrInitPtrField({d}, ", .{slot.offset()});
                                 if (t.which() == .interface) {
                                     try ctx.writer.writeAll("capnp.AnyPointerBuilder");
                                 } else {
@@ -2097,7 +2090,7 @@ pub fn Refactor(comptime W: type) type {
                         },
 
                         .text => {
-                            try ctx.openSetter(try field.name(), "[:0]const u8", "capnp.Error!void");
+                            try ctx.openSetter(try field.name(), "[:0]const u8", "capnp.BuildError!void");
                             try writeDiscriminant(ctx, discriminant_offset, field);
                             try ctx.writeIndent();
                             try ctx.writer.print("try self.builder.writeStringField({d}, v);\n", .{slot.offset()});
@@ -2106,7 +2099,7 @@ pub fn Refactor(comptime W: type) type {
                         },
 
                         .data => {
-                            try ctx.openSetter(try field.name(), "[]const u8", "capnp.Error!void");
+                            try ctx.openSetter(try field.name(), "[]const u8", "capnp.BuildError!void");
                             try writeDiscriminant(ctx, discriminant_offset, field);
                             try ctx.writeIndent();
                             try ctx.writer.print("try self.builder.writeDataField({d}, v);\n", .{slot.offset()});
@@ -2133,13 +2126,13 @@ pub fn Refactor(comptime W: type) type {
                                     try ctx.writeIndent();
                                     try ctx.writer.writeAll("pub fn ");
                                     try writeReplaceKeyword(try field.name(), ctx.writer);
-                                    try ctx.writer.writeAll("(self: @This()) ");
+                                    try ctx.writer.writeAll("(self: @This()) capnp.BuildError!");
                                     try writeReplaceKeyword(name, ctx.writer);
                                     try ctx.writer.writeAll(".Builder {\n");
                                     ctx.indenter.inc();
                                     try writeDiscriminant(ctx, discriminant_offset, field);
                                     try ctx.writeIndent();
-                                    try ctx.writer.print("return self.builder.getOrInitPtrField({d}, ", .{slot.offset()});
+                                    try ctx.writer.print("return try self.builder.getOrInitPtrField({d}, ", .{slot.offset()});
                                     try writeReplaceKeyword(name, ctx.writer);
                                     try ctx.writer.writeAll(".Builder, ");
                                     try writeReplaceKeyword(name, ctx.writer);
@@ -2157,18 +2150,16 @@ pub fn Refactor(comptime W: type) type {
                             try ctx.writer.writeAll("pub fn ");
                             try writeReplaceKeyword(try field.name(), ctx.writer);
                             try ctx.writer.writeAll("(self: @This()) ");
-                            if (t.which() == .@"struct") {
-                                try writeType(ctx, t, .builder_getter, true, false);
-                            } else if (t.which() == .interface) {
-                                try ctx.writer.writeAll("capnp.AnyPointerBuilder");
+                            if (t.which() == .interface) {
+                                try ctx.writer.writeAll("capnp.BuildError!capnp.AnyPointerBuilder");
                             } else {
-                                try writeType(ctx, t, .builder_getter, false, false);
+                                try writeType(ctx, t, .builder_getter, true, false);
                             }
                             try ctx.writer.writeAll(" {\n");
                             ctx.indenter.inc();
                             try writeDiscriminant(ctx, discriminant_offset, field);
                             try ctx.writeIndent();
-                            try ctx.writer.print("return self.builder.getOrInitPtrField({d}, ", .{slot.offset()});
+                            try ctx.writer.print("return try self.builder.getOrInitPtrField({d}, ", .{slot.offset()});
                             if (t.which() == .interface) {
                                 try ctx.writer.writeAll("capnp.AnyPointerBuilder");
                             } else {
@@ -2305,7 +2296,7 @@ pub fn segmentsFromFile(file: std.Io.File, io: std.Io, buffer_user: *[]align(8) 
     buffer_user.* = @alignCast(buffer);
     _ = try file.readPositionalAll(io, buffer, 0);
 
-    const count = capnp.Deserializer.readSegmentCount(@alignCast(buffer));
+    const count = try capnp.Deserializer.readSegmentCount(@alignCast(buffer));
     var segments = try allocator.alloc([]align(8) const u8, count);
 
     try capnp.Deserializer.parse(@alignCast(buffer), &segments);
@@ -2421,7 +2412,7 @@ test "compiler" {
     );
     defer std.testing.allocator.free(bytes);
 
-    const segment_count = capnp.Deserializer.readSegmentCount(@alignCast(bytes));
+    const segment_count = try capnp.Deserializer.readSegmentCount(@alignCast(bytes));
     var segments_ = try std.testing.allocator.alloc([]align(8) const u8, segment_count);
     defer std.testing.allocator.free(segments_);
 
@@ -2485,7 +2476,7 @@ fn generateRequestForTest(allocator: std.mem.Allocator, path: []const u8) ![]u8 
     );
     defer allocator.free(bytes);
 
-    const segment_count = capnp.Deserializer.readSegmentCount(@alignCast(bytes));
+    const segment_count = try capnp.Deserializer.readSegmentCount(@alignCast(bytes));
     var segments_ = try std.testing.allocator.alloc([]align(8) const u8, segment_count);
     defer std.testing.allocator.free(segments_);
 
@@ -2562,8 +2553,8 @@ test "builder fields use the field name" {
     defer std.testing.allocator.free(features_code);
 
     try std.testing.expect(std.mem.indexOf(u8, features_code, "pub fn set") == null);
-    try std.testing.expect(std.mem.indexOf(u8, features_code, "pub fn name(self: @This(), v: [:0]const u8) capnp.Error!void") != null);
-    try std.testing.expect(std.mem.indexOf(u8, features_code, "pub fn child(self: @This()) capnp.Error!_Root.Features.Builder") != null);
+    try std.testing.expect(std.mem.indexOf(u8, features_code, "pub fn name(self: @This(), v: [:0]const u8) capnp.BuildError!void") != null);
+    try std.testing.expect(std.mem.indexOf(u8, features_code, "pub fn child(self: @This()) capnp.BuildError!_Root.Features.Builder") != null);
 
     const group_code = try generateRequestForTest(
         std.testing.allocator,

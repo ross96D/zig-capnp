@@ -365,6 +365,39 @@ pub fn build(b: *std.Build) void {
     const run_rpc_pipeline_step = b.step("run-example-rpc-pipeline", "Run the RPC pipeline example");
     run_rpc_pipeline_step.dependOn(&run_example_rpc_pipeline.step);
 
+    // v2 runtime and codegen tests. These files import capnp_v2.zig and
+    // schema_v2.zig directly, so they can be built without switching the main
+    // `capnp` module away from capnp.zig.
+    const capnp_v2_test = b.addTest(.{
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .root_source_file = b.path("src/capnp_test_v2.zig"),
+        }),
+        .test_runner = .{
+            .mode = .simple,
+            .path = b.path("test_runner.zig"),
+        },
+    });
+    const run_capnp_v2_test = b.addRunArtifact(capnp_v2_test);
+
+    const compile_v2_test = b.addTest(.{
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .root_source_file = b.path("src/compile.zig"),
+        }),
+        .test_runner = .{
+            .mode = .simple,
+            .path = b.path("test_runner.zig"),
+        },
+    });
+    const run_compile_v2_test = b.addRunArtifact(compile_v2_test);
+
+    const test_v2_step = b.step("test-v2", "Run capnp_v2 runtime and codegen tests");
+    test_v2_step.dependOn(&run_capnp_v2_test.step);
+    test_v2_step.dependOn(&run_compile_v2_test.step);
+
     // This creates a build step. It will be visible in the `zig build --help` menu,
     // and can be selected like this: `zig build test`
     // This will evaluate the `test` step rather than the default, which is "install".

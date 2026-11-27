@@ -119,7 +119,7 @@ pub const Node = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -194,8 +194,8 @@ pub const Node = struct {
             /// protocol evolves, since it is not possible to insert or remove an earlier ordinal.
             /// Therefore, for most use cases, if you want to identify a field by number, it may make the
             /// most sense to use the field's index in this list rather than its ordinal.
-            pub fn fields(self: @This()) capnp.CompositeListBuilder(_Root.Field.Builder, _Root.Field.Reader, _Root.Field.builder_trait) {
-                return self.builder.getOrInitPtrField(3, capnp.CompositeListBuilder(_Root.Field.Builder, _Root.Field.Reader, _Root.Field.builder_trait), capnp.CompositeListReader(_Root.Field.Reader, _Root.Field.reader_trait), capnp.CompositeListBuilder(_Root.Field.Builder, _Root.Field.Reader, _Root.Field.builder_trait).creator_trait);
+            pub fn fields(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Field.Builder, _Root.Field.Reader, _Root.Field.builder_trait) {
+                return try self.builder.getOrInitPtrField(3, capnp.CompositeListBuilder(_Root.Field.Builder, _Root.Field.Reader, _Root.Field.builder_trait), capnp.CompositeListReader(_Root.Field.Reader, _Root.Field.reader_trait), capnp.CompositeListBuilder(_Root.Field.Builder, _Root.Field.Reader, _Root.Field.builder_trait).creator_trait);
             }
 
         };
@@ -257,7 +257,7 @@ pub const Node = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -273,8 +273,8 @@ pub const Node = struct {
             }
 
             /// Enumerants ordered by numeric value (ordinal).
-            pub fn enumerants(self: @This()) capnp.CompositeListBuilder(_Root.Enumerant.Builder, _Root.Enumerant.Reader, _Root.Enumerant.builder_trait) {
-                return self.builder.getOrInitPtrField(3, capnp.CompositeListBuilder(_Root.Enumerant.Builder, _Root.Enumerant.Reader, _Root.Enumerant.builder_trait), capnp.CompositeListReader(_Root.Enumerant.Reader, _Root.Enumerant.reader_trait), capnp.CompositeListBuilder(_Root.Enumerant.Builder, _Root.Enumerant.Reader, _Root.Enumerant.builder_trait).creator_trait);
+            pub fn enumerants(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Enumerant.Builder, _Root.Enumerant.Reader, _Root.Enumerant.builder_trait) {
+                return try self.builder.getOrInitPtrField(3, capnp.CompositeListBuilder(_Root.Enumerant.Builder, _Root.Enumerant.Reader, _Root.Enumerant.builder_trait), capnp.CompositeListReader(_Root.Enumerant.Reader, _Root.Enumerant.reader_trait), capnp.CompositeListBuilder(_Root.Enumerant.Builder, _Root.Enumerant.Reader, _Root.Enumerant.builder_trait).creator_trait);
             }
 
         };
@@ -341,7 +341,7 @@ pub const Node = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -357,13 +357,13 @@ pub const Node = struct {
             }
 
             /// Methods ordered by ordinal.
-            pub fn methods(self: @This()) capnp.CompositeListBuilder(_Root.Method.Builder, _Root.Method.Reader, _Root.Method.builder_trait) {
-                return self.builder.getOrInitPtrField(3, capnp.CompositeListBuilder(_Root.Method.Builder, _Root.Method.Reader, _Root.Method.builder_trait), capnp.CompositeListReader(_Root.Method.Reader, _Root.Method.reader_trait), capnp.CompositeListBuilder(_Root.Method.Builder, _Root.Method.Reader, _Root.Method.builder_trait).creator_trait);
+            pub fn methods(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Method.Builder, _Root.Method.Reader, _Root.Method.builder_trait) {
+                return try self.builder.getOrInitPtrField(3, capnp.CompositeListBuilder(_Root.Method.Builder, _Root.Method.Reader, _Root.Method.builder_trait), capnp.CompositeListReader(_Root.Method.Reader, _Root.Method.reader_trait), capnp.CompositeListBuilder(_Root.Method.Builder, _Root.Method.Reader, _Root.Method.builder_trait).creator_trait);
             }
 
             /// Superclasses of this interface.
-            pub fn superclasses(self: @This()) capnp.CompositeListBuilder(_Root.Superclass.Builder, _Root.Superclass.Reader, _Root.Superclass.builder_trait) {
-                return self.builder.getOrInitPtrField(4, capnp.CompositeListBuilder(_Root.Superclass.Builder, _Root.Superclass.Reader, _Root.Superclass.builder_trait), capnp.CompositeListReader(_Root.Superclass.Reader, _Root.Superclass.reader_trait), capnp.CompositeListBuilder(_Root.Superclass.Builder, _Root.Superclass.Reader, _Root.Superclass.builder_trait).creator_trait);
+            pub fn superclasses(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Superclass.Builder, _Root.Superclass.Reader, _Root.Superclass.builder_trait) {
+                return try self.builder.getOrInitPtrField(4, capnp.CompositeListBuilder(_Root.Superclass.Builder, _Root.Superclass.Reader, _Root.Superclass.builder_trait), capnp.CompositeListReader(_Root.Superclass.Reader, _Root.Superclass.reader_trait), capnp.CompositeListBuilder(_Root.Superclass.Builder, _Root.Superclass.Reader, _Root.Superclass.builder_trait).creator_trait);
             }
 
         };
@@ -428,7 +428,7 @@ pub const Node = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -443,12 +443,12 @@ pub const Node = struct {
                 return .{ .reader = self.builder.asReader() };
             }
 
-            pub fn @"type"(self: @This()) capnp.Error!_Root.Type.Builder {
-                return self.builder.getOrInitPtrField(3, _Root.Type.Builder, _Root.Type.Reader, _Root.Type.builder_trait);
+            pub fn @"type"(self: @This()) capnp.BuildError!_Root.Type.Builder {
+                return try self.builder.getOrInitPtrField(3, _Root.Type.Builder, _Root.Type.Reader, _Root.Type.builder_trait);
             }
 
-            pub fn value(self: @This()) capnp.Error!_Root.Value.Builder {
-                return self.builder.getOrInitPtrField(4, _Root.Value.Builder, _Root.Value.Reader, _Root.Value.builder_trait);
+            pub fn value(self: @This()) capnp.BuildError!_Root.Value.Builder {
+                return try self.builder.getOrInitPtrField(4, _Root.Value.Builder, _Root.Value.Reader, _Root.Value.builder_trait);
             }
 
         };
@@ -557,7 +557,7 @@ pub const Node = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -572,8 +572,8 @@ pub const Node = struct {
                 return .{ .reader = self.builder.asReader() };
             }
 
-            pub fn @"type"(self: @This()) capnp.Error!_Root.Type.Builder {
-                return self.builder.getOrInitPtrField(3, _Root.Type.Builder, _Root.Type.Reader, _Root.Type.builder_trait);
+            pub fn @"type"(self: @This()) capnp.BuildError!_Root.Type.Builder {
+                return try self.builder.getOrInitPtrField(3, _Root.Type.Builder, _Root.Type.Reader, _Root.Type.builder_trait);
             }
 
             pub fn targetsFile(self: @This(), v: bool) void {
@@ -683,7 +683,7 @@ pub const Node = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -698,7 +698,7 @@ pub const Node = struct {
                 return .{ .reader = self.builder.asReader() };
             }
 
-            pub fn name(self: @This(), v: [:0]const u8) capnp.Error!void {
+            pub fn name(self: @This(), v: [:0]const u8) capnp.BuildError!void {
                 try self.builder.writeStringField(0, v);
             }
 
@@ -769,7 +769,7 @@ pub const Node = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -787,7 +787,7 @@ pub const Node = struct {
             /// Unqualified symbol name.  Unlike Node.displayName, this *can* be used programmatically.
             ///
             /// (On Zooko's triangle, this is the node's petname according to its parent scope.)
-            pub fn name(self: @This(), v: [:0]const u8) capnp.Error!void {
+            pub fn name(self: @This(), v: [:0]const u8) capnp.BuildError!void {
                 try self.builder.writeStringField(0, v);
             }
 
@@ -863,7 +863,7 @@ pub const Node = struct {
                 }
 
                 pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                    return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                    return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
                 }
 
                 pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -879,7 +879,7 @@ pub const Node = struct {
                 }
 
                 /// Doc comment on the member.
-                pub fn docComment(self: @This(), v: [:0]const u8) capnp.Error!void {
+                pub fn docComment(self: @This(), v: [:0]const u8) capnp.BuildError!void {
                     try self.builder.writeStringField(0, v);
                 }
 
@@ -961,7 +961,7 @@ pub const Node = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -982,7 +982,7 @@ pub const Node = struct {
             }
 
             /// The top-level doc comment for the Node.
-            pub fn docComment(self: @This(), v: [:0]const u8) capnp.Error!void {
+            pub fn docComment(self: @This(), v: [:0]const u8) capnp.BuildError!void {
                 try self.builder.writeStringField(0, v);
             }
 
@@ -991,8 +991,8 @@ pub const Node = struct {
             ///
             /// This list is the same length and order as the corresponding list in the Node, i.e.
             /// Node.struct.fields, Node.enum.enumerants, or Node.interface.methods.
-            pub fn members(self: @This()) capnp.CompositeListBuilder(_Root.Node.SourceInfo.Member.Builder, _Root.Node.SourceInfo.Member.Reader, _Root.Node.SourceInfo.Member.builder_trait) {
-                return self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.Node.SourceInfo.Member.Builder, _Root.Node.SourceInfo.Member.Reader, _Root.Node.SourceInfo.Member.builder_trait), capnp.CompositeListReader(_Root.Node.SourceInfo.Member.Reader, _Root.Node.SourceInfo.Member.reader_trait), capnp.CompositeListBuilder(_Root.Node.SourceInfo.Member.Builder, _Root.Node.SourceInfo.Member.Reader, _Root.Node.SourceInfo.Member.builder_trait).creator_trait);
+            pub fn members(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Node.SourceInfo.Member.Builder, _Root.Node.SourceInfo.Member.Reader, _Root.Node.SourceInfo.Member.builder_trait) {
+                return try self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.Node.SourceInfo.Member.Builder, _Root.Node.SourceInfo.Member.Reader, _Root.Node.SourceInfo.Member.builder_trait), capnp.CompositeListReader(_Root.Node.SourceInfo.Member.Reader, _Root.Node.SourceInfo.Member.reader_trait), capnp.CompositeListBuilder(_Root.Node.SourceInfo.Member.Builder, _Root.Node.SourceInfo.Member.Reader, _Root.Node.SourceInfo.Member.builder_trait).creator_trait);
             }
 
             pub fn startByte(self: @This(), v: u32) void {
@@ -1144,7 +1144,7 @@ pub const Node = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -1171,7 +1171,7 @@ pub const Node = struct {
         /// format could change.  It is not guaranteed to be unique.
         ///
         /// (On Zooko's triangle, this is the node's nickname.)
-        pub fn displayName(self: @This(), v: [:0]const u8) capnp.Error!void {
+        pub fn displayName(self: @This(), v: [:0]const u8) capnp.BuildError!void {
             try self.builder.writeStringField(0, v);
         }
 
@@ -1191,13 +1191,13 @@ pub const Node = struct {
         }
 
         /// List of nodes nested within this node, along with the names under which they were declared.
-        pub fn nestedNodes(self: @This()) capnp.CompositeListBuilder(_Root.Node.NestedNode.Builder, _Root.Node.NestedNode.Reader, _Root.Node.NestedNode.builder_trait) {
-            return self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.Node.NestedNode.Builder, _Root.Node.NestedNode.Reader, _Root.Node.NestedNode.builder_trait), capnp.CompositeListReader(_Root.Node.NestedNode.Reader, _Root.Node.NestedNode.reader_trait), capnp.CompositeListBuilder(_Root.Node.NestedNode.Builder, _Root.Node.NestedNode.Reader, _Root.Node.NestedNode.builder_trait).creator_trait);
+        pub fn nestedNodes(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Node.NestedNode.Builder, _Root.Node.NestedNode.Reader, _Root.Node.NestedNode.builder_trait) {
+            return try self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.Node.NestedNode.Builder, _Root.Node.NestedNode.Reader, _Root.Node.NestedNode.builder_trait), capnp.CompositeListReader(_Root.Node.NestedNode.Reader, _Root.Node.NestedNode.reader_trait), capnp.CompositeListBuilder(_Root.Node.NestedNode.Builder, _Root.Node.NestedNode.Reader, _Root.Node.NestedNode.builder_trait).creator_trait);
         }
 
         /// Annotations applied to this node.
-        pub fn annotations(self: @This()) capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait) {
-            return self.builder.getOrInitPtrField(2, capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait), capnp.CompositeListReader(_Root.Annotation.Reader, _Root.Annotation.reader_trait), capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait).creator_trait);
+        pub fn annotations(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait) {
+            return try self.builder.getOrInitPtrField(2, capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait), capnp.CompositeListReader(_Root.Annotation.Reader, _Root.Annotation.reader_trait), capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait).creator_trait);
         }
 
         pub fn file(self: @This()) void {
@@ -1231,8 +1231,8 @@ pub const Node = struct {
         }
 
         /// If this node is parameterized (generic), the list of parameters. Empty for non-generic types.
-        pub fn parameters(self: @This()) capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait) {
-            return self.builder.getOrInitPtrField(5, capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait), capnp.CompositeListReader(_Root.Node.Parameter.Reader, _Root.Node.Parameter.reader_trait), capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait).creator_trait);
+        pub fn parameters(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait) {
+            return try self.builder.getOrInitPtrField(5, capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait), capnp.CompositeListReader(_Root.Node.Parameter.Reader, _Root.Node.Parameter.reader_trait), capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait).creator_trait);
         }
 
         /// True if this node is generic, meaning that it or one of its parent scopes has a non-empty
@@ -1339,7 +1339,7 @@ pub const Field = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -1361,12 +1361,12 @@ pub const Field = struct {
                 self.builder.writeIntField(u32, 1, v ^ 0);
             }
 
-            pub fn @"type"(self: @This()) capnp.Error!_Root.Type.Builder {
-                return self.builder.getOrInitPtrField(2, _Root.Type.Builder, _Root.Type.Reader, _Root.Type.builder_trait);
+            pub fn @"type"(self: @This()) capnp.BuildError!_Root.Type.Builder {
+                return try self.builder.getOrInitPtrField(2, _Root.Type.Builder, _Root.Type.Reader, _Root.Type.builder_trait);
             }
 
-            pub fn defaultValue(self: @This()) capnp.Error!_Root.Value.Builder {
-                return self.builder.getOrInitPtrField(3, _Root.Value.Builder, _Root.Value.Reader, _Root.Value.builder_trait);
+            pub fn defaultValue(self: @This()) capnp.BuildError!_Root.Value.Builder {
+                return try self.builder.getOrInitPtrField(3, _Root.Value.Builder, _Root.Value.Reader, _Root.Value.builder_trait);
             }
 
             /// Whether the default value was specified explicitly.  Non-explicit default values are always
@@ -1437,7 +1437,7 @@ pub const Field = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -1539,7 +1539,7 @@ pub const Field = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -1668,7 +1668,7 @@ pub const Field = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -1687,7 +1687,7 @@ pub const Field = struct {
             return @fromBackingInt(@intCast(self.builder.asReader().readIntField(u16, 4)));
         }
 
-        pub fn name(self: @This(), v: [:0]const u8) capnp.Error!void {
+        pub fn name(self: @This(), v: [:0]const u8) capnp.BuildError!void {
             try self.builder.writeStringField(0, v);
         }
 
@@ -1701,8 +1701,8 @@ pub const Field = struct {
             self.builder.writeIntField(u16, 0, v ^ 0);
         }
 
-        pub fn annotations(self: @This()) capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait) {
-            return self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait), capnp.CompositeListReader(_Root.Annotation.Reader, _Root.Annotation.reader_trait), capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait).creator_trait);
+        pub fn annotations(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait) {
+            return try self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait), capnp.CompositeListReader(_Root.Annotation.Reader, _Root.Annotation.reader_trait), capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait).creator_trait);
         }
 
         /// If the field is in a union, this is the value which the union's discriminant should take when
@@ -1796,7 +1796,7 @@ pub const Enumerant = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -1811,7 +1811,7 @@ pub const Enumerant = struct {
             return .{ .reader = self.builder.asReader() };
         }
 
-        pub fn name(self: @This(), v: [:0]const u8) capnp.Error!void {
+        pub fn name(self: @This(), v: [:0]const u8) capnp.BuildError!void {
             try self.builder.writeStringField(0, v);
         }
 
@@ -1821,8 +1821,8 @@ pub const Enumerant = struct {
             self.builder.writeIntField(u16, 0, v ^ 0);
         }
 
-        pub fn annotations(self: @This()) capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait) {
-            return self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait), capnp.CompositeListReader(_Root.Annotation.Reader, _Root.Annotation.reader_trait), capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait).creator_trait);
+        pub fn annotations(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait) {
+            return try self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait), capnp.CompositeListReader(_Root.Annotation.Reader, _Root.Annotation.reader_trait), capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait).creator_trait);
         }
 
     };
@@ -1887,7 +1887,7 @@ pub const Superclass = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -1906,8 +1906,8 @@ pub const Superclass = struct {
             self.builder.writeIntField(u64, 0, v ^ 0);
         }
 
-        pub fn brand(self: @This()) capnp.Error!_Root.Brand.Builder {
-            return self.builder.getOrInitPtrField(0, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
+        pub fn brand(self: @This()) capnp.BuildError!_Root.Brand.Builder {
+            return try self.builder.getOrInitPtrField(0, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
         }
 
     };
@@ -2011,7 +2011,7 @@ pub const Method = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -2026,7 +2026,7 @@ pub const Method = struct {
             return .{ .reader = self.builder.asReader() };
         }
 
-        pub fn name(self: @This(), v: [:0]const u8) capnp.Error!void {
+        pub fn name(self: @This(), v: [:0]const u8) capnp.BuildError!void {
             try self.builder.writeStringField(0, v);
         }
 
@@ -2052,24 +2052,24 @@ pub const Method = struct {
             self.builder.writeIntField(u64, 2, v ^ 0);
         }
 
-        pub fn annotations(self: @This()) capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait) {
-            return self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait), capnp.CompositeListReader(_Root.Annotation.Reader, _Root.Annotation.reader_trait), capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait).creator_trait);
+        pub fn annotations(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait) {
+            return try self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait), capnp.CompositeListReader(_Root.Annotation.Reader, _Root.Annotation.reader_trait), capnp.CompositeListBuilder(_Root.Annotation.Builder, _Root.Annotation.Reader, _Root.Annotation.builder_trait).creator_trait);
         }
 
         /// Brand of param struct type.
-        pub fn paramBrand(self: @This()) capnp.Error!_Root.Brand.Builder {
-            return self.builder.getOrInitPtrField(2, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
+        pub fn paramBrand(self: @This()) capnp.BuildError!_Root.Brand.Builder {
+            return try self.builder.getOrInitPtrField(2, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
         }
 
         /// Brand of result struct type.
-        pub fn resultBrand(self: @This()) capnp.Error!_Root.Brand.Builder {
-            return self.builder.getOrInitPtrField(3, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
+        pub fn resultBrand(self: @This()) capnp.BuildError!_Root.Brand.Builder {
+            return try self.builder.getOrInitPtrField(3, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
         }
 
         /// The parameters listed in [] (typically, type / generic parameters), whose bindings are intended
         /// to be inferred rather than specified explicitly, although not all languages support this.
-        pub fn implicitParameters(self: @This()) capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait) {
-            return self.builder.getOrInitPtrField(4, capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait), capnp.CompositeListReader(_Root.Node.Parameter.Reader, _Root.Node.Parameter.reader_trait), capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait).creator_trait);
+        pub fn implicitParameters(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait) {
+            return try self.builder.getOrInitPtrField(4, capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait), capnp.CompositeListReader(_Root.Node.Parameter.Reader, _Root.Node.Parameter.reader_trait), capnp.CompositeListBuilder(_Root.Node.Parameter.Builder, _Root.Node.Parameter.Reader, _Root.Node.Parameter.builder_trait).creator_trait);
         }
 
     };
@@ -2157,7 +2157,7 @@ pub const Type = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -2172,8 +2172,8 @@ pub const Type = struct {
                 return .{ .reader = self.builder.asReader() };
             }
 
-            pub fn elementType(self: @This()) capnp.Error!_Root.Type.Builder {
-                return self.builder.getOrInitPtrField(0, _Root.Type.Builder, _Root.Type.Reader, _Root.Type.builder_trait);
+            pub fn elementType(self: @This()) capnp.BuildError!_Root.Type.Builder {
+                return try self.builder.getOrInitPtrField(0, _Root.Type.Builder, _Root.Type.Reader, _Root.Type.builder_trait);
             }
 
         };
@@ -2238,7 +2238,7 @@ pub const Type = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -2257,8 +2257,8 @@ pub const Type = struct {
                 self.builder.writeIntField(u64, 1, v ^ 0);
             }
 
-            pub fn brand(self: @This()) capnp.Error!_Root.Brand.Builder {
-                return self.builder.getOrInitPtrField(0, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
+            pub fn brand(self: @This()) capnp.BuildError!_Root.Brand.Builder {
+                return try self.builder.getOrInitPtrField(0, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
             }
 
         };
@@ -2323,7 +2323,7 @@ pub const Type = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -2342,8 +2342,8 @@ pub const Type = struct {
                 self.builder.writeIntField(u64, 1, v ^ 0);
             }
 
-            pub fn brand(self: @This()) capnp.Error!_Root.Brand.Builder {
-                return self.builder.getOrInitPtrField(0, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
+            pub fn brand(self: @This()) capnp.BuildError!_Root.Brand.Builder {
+                return try self.builder.getOrInitPtrField(0, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
             }
 
         };
@@ -2408,7 +2408,7 @@ pub const Type = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -2427,8 +2427,8 @@ pub const Type = struct {
                 self.builder.writeIntField(u64, 1, v ^ 0);
             }
 
-            pub fn brand(self: @This()) capnp.Error!_Root.Brand.Builder {
-                return self.builder.getOrInitPtrField(0, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
+            pub fn brand(self: @This()) capnp.BuildError!_Root.Brand.Builder {
+                return try self.builder.getOrInitPtrField(0, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
             }
 
         };
@@ -2548,7 +2548,7 @@ pub const Type = struct {
                 }
 
                 pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                    return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                    return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
                 }
 
                 pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -2657,7 +2657,7 @@ pub const Type = struct {
                 }
 
                 pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                    return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                    return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
                 }
 
                 pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -2743,7 +2743,7 @@ pub const Type = struct {
                 }
 
                 pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                    return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                    return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
                 }
 
                 pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -2840,7 +2840,7 @@ pub const Type = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -3032,7 +3032,7 @@ pub const Type = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -3262,7 +3262,7 @@ pub const Brand = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -3287,9 +3287,9 @@ pub const Brand = struct {
             }
 
             /// List of parameter bindings.
-            pub fn bind(self: @This()) capnp.CompositeListBuilder(_Root.Brand.Binding.Builder, _Root.Brand.Binding.Reader, _Root.Brand.Binding.builder_trait) {
+            pub fn bind(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Brand.Binding.Builder, _Root.Brand.Binding.Reader, _Root.Brand.Binding.builder_trait) {
                 self.builder.writeIntField(u16, 4, 0);
-                return self.builder.getOrInitPtrField(0, capnp.CompositeListBuilder(_Root.Brand.Binding.Builder, _Root.Brand.Binding.Reader, _Root.Brand.Binding.builder_trait), capnp.CompositeListReader(_Root.Brand.Binding.Reader, _Root.Brand.Binding.reader_trait), capnp.CompositeListBuilder(_Root.Brand.Binding.Builder, _Root.Brand.Binding.Reader, _Root.Brand.Binding.builder_trait).creator_trait);
+                return try self.builder.getOrInitPtrField(0, capnp.CompositeListBuilder(_Root.Brand.Binding.Builder, _Root.Brand.Binding.Reader, _Root.Brand.Binding.builder_trait), capnp.CompositeListReader(_Root.Brand.Binding.Reader, _Root.Brand.Binding.reader_trait), capnp.CompositeListBuilder(_Root.Brand.Binding.Builder, _Root.Brand.Binding.Reader, _Root.Brand.Binding.builder_trait).creator_trait);
             }
 
             /// The place where the Brand appears is within this scope or a sub-scope, and bindings
@@ -3386,7 +3386,7 @@ pub const Brand = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -3410,9 +3410,9 @@ pub const Brand = struct {
                 return;
             }
 
-            pub fn @"type"(self: @This()) capnp.Error!_Root.Type.Builder {
+            pub fn @"type"(self: @This()) capnp.BuildError!_Root.Type.Builder {
                 self.builder.writeIntField(u16, 0, 1);
-                return self.builder.getOrInitPtrField(0, _Root.Type.Builder, _Root.Type.Reader, _Root.Type.builder_trait);
+                return try self.builder.getOrInitPtrField(0, _Root.Type.Builder, _Root.Type.Reader, _Root.Type.builder_trait);
             }
 
         };
@@ -3473,7 +3473,7 @@ pub const Brand = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -3491,8 +3491,8 @@ pub const Brand = struct {
         /// For each of the target type and each of its parent scopes, a parameterization may be included
         /// in this list. If no parameterization is included for a particular relevant scope, then either
         /// that scope has no parameters or all parameters should be considered to be `AnyPointer`.
-        pub fn scopes(self: @This()) capnp.CompositeListBuilder(_Root.Brand.Scope.Builder, _Root.Brand.Scope.Reader, _Root.Brand.Scope.builder_trait) {
-            return self.builder.getOrInitPtrField(0, capnp.CompositeListBuilder(_Root.Brand.Scope.Builder, _Root.Brand.Scope.Reader, _Root.Brand.Scope.builder_trait), capnp.CompositeListReader(_Root.Brand.Scope.Reader, _Root.Brand.Scope.reader_trait), capnp.CompositeListBuilder(_Root.Brand.Scope.Builder, _Root.Brand.Scope.Reader, _Root.Brand.Scope.builder_trait).creator_trait);
+        pub fn scopes(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Brand.Scope.Builder, _Root.Brand.Scope.Reader, _Root.Brand.Scope.builder_trait) {
+            return try self.builder.getOrInitPtrField(0, capnp.CompositeListBuilder(_Root.Brand.Scope.Builder, _Root.Brand.Scope.Reader, _Root.Brand.Scope.builder_trait), capnp.CompositeListReader(_Root.Brand.Scope.Reader, _Root.Brand.Scope.reader_trait), capnp.CompositeListBuilder(_Root.Brand.Scope.Builder, _Root.Brand.Scope.Reader, _Root.Brand.Scope.builder_trait).creator_trait);
         }
 
     };
@@ -3676,7 +3676,7 @@ pub const Value = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -3753,19 +3753,19 @@ pub const Value = struct {
             self.builder.writeIntField(u16, 0, 11);
             self.builder.writeIntField(u64, 1, @as(u64, @bitCast(v)) ^ 0);
         }
-        pub fn text(self: @This(), v: [:0]const u8) capnp.Error!void {
+        pub fn text(self: @This(), v: [:0]const u8) capnp.BuildError!void {
             self.builder.writeIntField(u16, 0, 12);
             try self.builder.writeStringField(0, v);
         }
 
-        pub fn data(self: @This(), v: []const u8) capnp.Error!void {
+        pub fn data(self: @This(), v: []const u8) capnp.BuildError!void {
             self.builder.writeIntField(u16, 0, 13);
             try self.builder.writeDataField(0, v);
         }
 
-        pub fn list(self: @This()) capnp.AnyPointerBuilder {
+        pub fn list(self: @This()) capnp.BuildError!capnp.AnyPointerBuilder {
             self.builder.writeIntField(u16, 0, 14);
-            return self.builder.getOrInitPtrField(0, capnp.AnyPointerBuilder, capnp.AnyPointerReader, capnp.AnyPointerBuilder.creator_trait);
+            return try self.builder.getOrInitPtrField(0, capnp.AnyPointerBuilder, capnp.AnyPointerReader, capnp.AnyPointerBuilder.creator_trait);
         }
 
         pub fn @"enum"(self: @This(), v: u16) void {
@@ -3773,9 +3773,9 @@ pub const Value = struct {
             self.builder.writeIntField(u16, 1, v ^ 0);
         }
 
-        pub fn @"struct"(self: @This()) capnp.AnyPointerBuilder {
+        pub fn @"struct"(self: @This()) capnp.BuildError!capnp.AnyPointerBuilder {
             self.builder.writeIntField(u16, 0, 16);
-            return self.builder.getOrInitPtrField(0, capnp.AnyPointerBuilder, capnp.AnyPointerReader, capnp.AnyPointerBuilder.creator_trait);
+            return try self.builder.getOrInitPtrField(0, capnp.AnyPointerBuilder, capnp.AnyPointerReader, capnp.AnyPointerBuilder.creator_trait);
         }
 
         /// The only interface value that can be represented statically is "null", whose methods always
@@ -3785,9 +3785,9 @@ pub const Value = struct {
             return;
         }
 
-        pub fn anyPointer(self: @This()) capnp.AnyPointerBuilder {
+        pub fn anyPointer(self: @This()) capnp.BuildError!capnp.AnyPointerBuilder {
             self.builder.writeIntField(u16, 0, 18);
-            return self.builder.getOrInitPtrField(0, capnp.AnyPointerBuilder, capnp.AnyPointerReader, capnp.AnyPointerBuilder.creator_trait);
+            return try self.builder.getOrInitPtrField(0, capnp.AnyPointerBuilder, capnp.AnyPointerReader, capnp.AnyPointerBuilder.creator_trait);
         }
 
     };
@@ -3862,7 +3862,7 @@ pub const Annotation = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -3882,15 +3882,15 @@ pub const Annotation = struct {
             self.builder.writeIntField(u64, 0, v ^ 0);
         }
 
-        pub fn value(self: @This()) capnp.Error!_Root.Value.Builder {
-            return self.builder.getOrInitPtrField(0, _Root.Value.Builder, _Root.Value.Reader, _Root.Value.builder_trait);
+        pub fn value(self: @This()) capnp.BuildError!_Root.Value.Builder {
+            return try self.builder.getOrInitPtrField(0, _Root.Value.Builder, _Root.Value.Reader, _Root.Value.builder_trait);
         }
 
         /// Brand of the annotation.
         ///
         /// Note that the annotation itself is not allowed to be parameterized, but its scope might be.
-        pub fn brand(self: @This()) capnp.Error!_Root.Brand.Builder {
-            return self.builder.getOrInitPtrField(1, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
+        pub fn brand(self: @This()) capnp.BuildError!_Root.Brand.Builder {
+            return try self.builder.getOrInitPtrField(1, _Root.Brand.Builder, _Root.Brand.Reader, _Root.Brand.builder_trait);
         }
 
     };
@@ -3973,7 +3973,7 @@ pub const CapnpVersion = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -4075,7 +4075,7 @@ pub const CodeGeneratorRequest = struct {
                 }
 
                 pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                    return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                    return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
                 }
 
                 pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -4101,7 +4101,7 @@ pub const CodeGeneratorRequest = struct {
                 /// information is only meaningful at compile time anyway.
                 ///
                 /// (On Zooko's triangle, this is the import's petname according to the importing file.)
-                pub fn name(self: @This(), v: [:0]const u8) capnp.Error!void {
+                pub fn name(self: @This(), v: [:0]const u8) capnp.BuildError!void {
                     try self.builder.writeStringField(0, v);
                 }
 
@@ -4182,7 +4182,7 @@ pub const CodeGeneratorRequest = struct {
                         }
 
                         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
                         }
 
                         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -4280,7 +4280,7 @@ pub const CodeGeneratorRequest = struct {
                     }
 
                     pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                        return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                        return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
                     }
 
                     pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -4374,7 +4374,7 @@ pub const CodeGeneratorRequest = struct {
                 }
 
                 pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                    return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                    return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
                 }
 
                 pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -4389,8 +4389,8 @@ pub const CodeGeneratorRequest = struct {
                     return .{ .reader = self.builder.asReader() };
                 }
 
-                pub fn identifiers(self: @This()) capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Builder, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Reader, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.builder_trait) {
-                    return self.builder.getOrInitPtrField(0, capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Builder, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Reader, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.builder_trait), capnp.CompositeListReader(_Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Reader, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.reader_trait), capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Builder, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Reader, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.builder_trait).creator_trait);
+                pub fn identifiers(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Builder, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Reader, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.builder_trait) {
+                    return try self.builder.getOrInitPtrField(0, capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Builder, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Reader, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.builder_trait), capnp.CompositeListReader(_Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Reader, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.reader_trait), capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Builder, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.Reader, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Identifier.builder_trait).creator_trait);
                 }
 
             };
@@ -4464,7 +4464,7 @@ pub const CodeGeneratorRequest = struct {
             }
 
             pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-                return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+                return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
             }
 
             pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -4486,17 +4486,17 @@ pub const CodeGeneratorRequest = struct {
 
             /// Name of the file as it appeared on the command-line (minus the src-prefix).  You may use
             /// this to decide where to write the output.
-            pub fn filename(self: @This(), v: [:0]const u8) capnp.Error!void {
+            pub fn filename(self: @This(), v: [:0]const u8) capnp.BuildError!void {
                 try self.builder.writeStringField(0, v);
             }
 
             /// List of all imported paths seen in this file.
-            pub fn imports(self: @This()) capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Import.Builder, _Root.CodeGeneratorRequest.RequestedFile.Import.Reader, _Root.CodeGeneratorRequest.RequestedFile.Import.builder_trait) {
-                return self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Import.Builder, _Root.CodeGeneratorRequest.RequestedFile.Import.Reader, _Root.CodeGeneratorRequest.RequestedFile.Import.builder_trait), capnp.CompositeListReader(_Root.CodeGeneratorRequest.RequestedFile.Import.Reader, _Root.CodeGeneratorRequest.RequestedFile.Import.reader_trait), capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Import.Builder, _Root.CodeGeneratorRequest.RequestedFile.Import.Reader, _Root.CodeGeneratorRequest.RequestedFile.Import.builder_trait).creator_trait);
+            pub fn imports(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Import.Builder, _Root.CodeGeneratorRequest.RequestedFile.Import.Reader, _Root.CodeGeneratorRequest.RequestedFile.Import.builder_trait) {
+                return try self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Import.Builder, _Root.CodeGeneratorRequest.RequestedFile.Import.Reader, _Root.CodeGeneratorRequest.RequestedFile.Import.builder_trait), capnp.CompositeListReader(_Root.CodeGeneratorRequest.RequestedFile.Import.Reader, _Root.CodeGeneratorRequest.RequestedFile.Import.reader_trait), capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Import.Builder, _Root.CodeGeneratorRequest.RequestedFile.Import.Reader, _Root.CodeGeneratorRequest.RequestedFile.Import.builder_trait).creator_trait);
             }
 
-            pub fn fileSourceInfo(self: @This()) capnp.Error!_Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Builder {
-                return self.builder.getOrInitPtrField(2, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Builder, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Reader, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.builder_trait);
+            pub fn fileSourceInfo(self: @This()) capnp.BuildError!_Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Builder {
+                return try self.builder.getOrInitPtrField(2, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Builder, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.Reader, _Root.CodeGeneratorRequest.RequestedFile.FileSourceInfo.builder_trait);
             }
 
         };
@@ -4577,7 +4577,7 @@ pub const CodeGeneratorRequest = struct {
         }
 
         pub fn fromBuildContext(capnp_context: capnp.BuildContext) capnp.Error!@This() {
-            return .{ .builder = capnp.StructBuilder.fromContext(capnp_context) catch unreachable };
+            return .{ .builder = try capnp.StructBuilder.fromContext(capnp_context) };
         }
 
         pub fn fromNull(capnp_context: capnp.BuildContext) @This() {
@@ -4594,13 +4594,13 @@ pub const CodeGeneratorRequest = struct {
 
         /// All nodes parsed by the compiler, including for the files on the command line and their
         /// imports.
-        pub fn nodes(self: @This()) capnp.CompositeListBuilder(_Root.Node.Builder, _Root.Node.Reader, _Root.Node.builder_trait) {
-            return self.builder.getOrInitPtrField(0, capnp.CompositeListBuilder(_Root.Node.Builder, _Root.Node.Reader, _Root.Node.builder_trait), capnp.CompositeListReader(_Root.Node.Reader, _Root.Node.reader_trait), capnp.CompositeListBuilder(_Root.Node.Builder, _Root.Node.Reader, _Root.Node.builder_trait).creator_trait);
+        pub fn nodes(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Node.Builder, _Root.Node.Reader, _Root.Node.builder_trait) {
+            return try self.builder.getOrInitPtrField(0, capnp.CompositeListBuilder(_Root.Node.Builder, _Root.Node.Reader, _Root.Node.builder_trait), capnp.CompositeListReader(_Root.Node.Reader, _Root.Node.reader_trait), capnp.CompositeListBuilder(_Root.Node.Builder, _Root.Node.Reader, _Root.Node.builder_trait).creator_trait);
         }
 
         /// Files which were listed on the command line.
-        pub fn requestedFiles(self: @This()) capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Builder, _Root.CodeGeneratorRequest.RequestedFile.Reader, _Root.CodeGeneratorRequest.RequestedFile.builder_trait) {
-            return self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Builder, _Root.CodeGeneratorRequest.RequestedFile.Reader, _Root.CodeGeneratorRequest.RequestedFile.builder_trait), capnp.CompositeListReader(_Root.CodeGeneratorRequest.RequestedFile.Reader, _Root.CodeGeneratorRequest.RequestedFile.reader_trait), capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Builder, _Root.CodeGeneratorRequest.RequestedFile.Reader, _Root.CodeGeneratorRequest.RequestedFile.builder_trait).creator_trait);
+        pub fn requestedFiles(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Builder, _Root.CodeGeneratorRequest.RequestedFile.Reader, _Root.CodeGeneratorRequest.RequestedFile.builder_trait) {
+            return try self.builder.getOrInitPtrField(1, capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Builder, _Root.CodeGeneratorRequest.RequestedFile.Reader, _Root.CodeGeneratorRequest.RequestedFile.builder_trait), capnp.CompositeListReader(_Root.CodeGeneratorRequest.RequestedFile.Reader, _Root.CodeGeneratorRequest.RequestedFile.reader_trait), capnp.CompositeListBuilder(_Root.CodeGeneratorRequest.RequestedFile.Builder, _Root.CodeGeneratorRequest.RequestedFile.Reader, _Root.CodeGeneratorRequest.RequestedFile.builder_trait).creator_trait);
         }
 
         /// Version of the `capnp` executable. Generally, code generators should ignore this, but the code
@@ -4609,14 +4609,14 @@ pub const CodeGeneratorRequest = struct {
         ///
         /// The first version of 'capnp' to set this was 0.6.0. So, if it's missing, the compiler version
         /// is older than that.
-        pub fn capnpVersion(self: @This()) capnp.Error!_Root.CapnpVersion.Builder {
-            return self.builder.getOrInitPtrField(2, _Root.CapnpVersion.Builder, _Root.CapnpVersion.Reader, _Root.CapnpVersion.builder_trait);
+        pub fn capnpVersion(self: @This()) capnp.BuildError!_Root.CapnpVersion.Builder {
+            return try self.builder.getOrInitPtrField(2, _Root.CapnpVersion.Builder, _Root.CapnpVersion.Reader, _Root.CapnpVersion.builder_trait);
         }
 
         /// Information about the original source code for each node, where available. This array may be
         /// omitted or may be missing some nodes if no info is available for them.
-        pub fn sourceInfo(self: @This()) capnp.CompositeListBuilder(_Root.Node.SourceInfo.Builder, _Root.Node.SourceInfo.Reader, _Root.Node.SourceInfo.builder_trait) {
-            return self.builder.getOrInitPtrField(3, capnp.CompositeListBuilder(_Root.Node.SourceInfo.Builder, _Root.Node.SourceInfo.Reader, _Root.Node.SourceInfo.builder_trait), capnp.CompositeListReader(_Root.Node.SourceInfo.Reader, _Root.Node.SourceInfo.reader_trait), capnp.CompositeListBuilder(_Root.Node.SourceInfo.Builder, _Root.Node.SourceInfo.Reader, _Root.Node.SourceInfo.builder_trait).creator_trait);
+        pub fn sourceInfo(self: @This()) capnp.BuildError!capnp.CompositeListBuilder(_Root.Node.SourceInfo.Builder, _Root.Node.SourceInfo.Reader, _Root.Node.SourceInfo.builder_trait) {
+            return try self.builder.getOrInitPtrField(3, capnp.CompositeListBuilder(_Root.Node.SourceInfo.Builder, _Root.Node.SourceInfo.Reader, _Root.Node.SourceInfo.builder_trait), capnp.CompositeListReader(_Root.Node.SourceInfo.Reader, _Root.Node.SourceInfo.reader_trait), capnp.CompositeListBuilder(_Root.Node.SourceInfo.Builder, _Root.Node.SourceInfo.Reader, _Root.Node.SourceInfo.builder_trait).creator_trait);
         }
 
     };
