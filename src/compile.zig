@@ -1,8 +1,8 @@
 // We will define a Refactor functor here. This will take the WriterType as the parameter, and will be used throughout.
 
-pub const schema = @import("schema_v2.zig");
+pub const schema = @import("schema.zig");
 const std = @import("std");
-const capnp = @import("capnp_v2.zig");
+const capnp = @import("capnp");
 
 fn Wrapper(comptime T: type, comptime F: anytype) type {
     return struct {
@@ -880,7 +880,7 @@ pub fn Refactor(comptime W: type) type {
                         if (try ctx.writeDocComment("//!", try ctx.nodeDoc(node))) {
                             try ctx.writer.writeByte('\n');
                         }
-                        try ctx.writer.writeAll("const _Root = @This();\nconst capnp = @import(\"capnp_v2.zig\");\n");
+                        try ctx.writer.writeAll("const _Root = @This();\nconst capnp = @import(\"capnp\");\n");
                         for (ctx.imports) |import_| {
                             try ctx.writer.writeAll("const ");
                             try writeReplaceKeyword(import_.module, ctx.writer);
