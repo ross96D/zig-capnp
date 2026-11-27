@@ -1874,3 +1874,41 @@ test "BUG: sizeOfList handles composite lists" {
         capnp.sizeOfList(RecordList.creator_trait, 3),
     );
 }
+
+// -------------------------------------  Stack-allocated builders  -------------------------------------
+
+test "stack buffer sized from the size helpers builds a message" {
+    // Mirrors the RPC bootstrap response path: a root Message that points at a
+    // Return, which points at a Payload, which points at a one-element
+    // composite list (the capability table). The buffer is sized exactly from
+    // the size helpers and the SegmentStore is backed by a stack buffer.
+    const Payload = ItemListHolder;
+    const Return = Box(Payload.builder_trait);
+    const Message = Box(Return.builder_trait);
+
+    const buffer_size = 8 * (comptime capnp.sizeOfStruct(Message.builder_trait) +
+        capnp.sizeOfStruct(Return.builder_trait) +
+        capnp.sizeOfStruct(Payload.builder_trait) +
+        capnp.sizeOfCompositeList(OneWord.builder_trait, 1));
+
+    var buffer: [buffer_size + capnp.SegmentStore.single_segment_additional_data]u8 align(8) = undefined;
+    var stack_allocator = std.heap.FixedBufferAllocator.init(&buffer);
+    var store = try capnp.SegmentStore.init(stack_allocator.allocator(), buffer_size);
+    defer store.deinit();
+
+    var message = try store.rootStruct(Message.Builder, Message.Reader, Message.builder_trait);
+    var returns = try message.value();
+    var payload = try returns.value();
+    var items = try payload.getItems();
+    try items.init(1);
+    items.set(0).value(0x1234_5678_9abc_def0);
+
+    const segments = store.asSegements();
+    const message_reader = try segments.rootStruct(Message.Reader, Message.reader_trait);
+    const returns_reader = try message_reader.value();
+    const payload_reader = try returns_reader.value();
+    const items_reader = try payload_reader.getItems();
+
+    try testing.expectEqual(@as(u29, 1), items_reader.length);
+    try testing.expectEqual(@as(u64, 0x1234_5678_9abc_def0), items_reader.get(0).value());
+}

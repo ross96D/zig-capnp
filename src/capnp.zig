@@ -115,6 +115,11 @@ pub const ReaderOptions = struct {
 // --------------------------------------- Segment Store ---------------------------------------
 
 pub const SegmentStore = struct {
+    // Usefull when the capacity is known in compile time
+    // and the allocator is a fixed buffer allocator.
+    // This is the additional size the buffer needs to be.
+    pub const single_segment_additional_data = 24;
+
     allocator: std.mem.Allocator,
     segments: std.ArrayList([]align(8) u8),
     capacities: std.ArrayList(u32),
@@ -127,11 +132,11 @@ pub const SegmentStore = struct {
         const buffer = try allocator.alignedAlloc(u8, .@"8", capacity);
         errdefer allocator.free(buffer);
 
-        var segments = try std.ArrayList([]align(8) u8).initCapacity(allocator, 8);
+        var segments = try std.ArrayList([]align(8) u8).initCapacity(allocator, 1);
         errdefer segments.deinit(allocator);
         try segments.append(allocator, buffer[0..0]);
 
-        var capacities = try std.ArrayList(u32).initCapacity(allocator, 8);
+        var capacities = try std.ArrayList(u32).initCapacity(allocator, 1);
         errdefer capacities.deinit(allocator);
         try capacities.append(allocator, @intCast(capacity));
 
