@@ -448,7 +448,7 @@ pub const BuildContext = struct {
         var ctx = self.*;
         ctx.offset_words += offset_words;
         const raw = ctx.asReader().readPtrRaw();
-        if (raw.bits == 0) {
+        if (raw.bits == 0 and trait.ptr.tag() != .list) {
             _ = try ctx.writePtr(trait.ptr);
         }
         return trait.from_context(ctx);
@@ -590,7 +590,7 @@ pub fn ListBuilder(T: type) type {
         }
 
         pub fn init(self: *Self, length: u29) BuildError!void {
-            if (self.length != 0) return error.AlreadyInitialized;
+            if (!self.isNull()) return error.AlreadyInitialized;
 
             _ = try self.context.writePtr(.{ .list = .{
                 .element_size = element_size,
@@ -682,7 +682,7 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
         }
 
         pub fn init(self: *Self, length: u29) BuildError!void {
-            if (self.length != 0) return error.AlreadyInitialized;
+            if (!self.isNull()) return error.AlreadyInitialized;
 
             const strct = trait.ptr.@"struct";
             const stride = @as(u32, strct.data_words) + strct.ptr_words;
@@ -1679,17 +1679,17 @@ pub fn ListIterator(comptime T: type, trait: ReaderCreatorTrait(T)) type {
 
 // -------------------------------------     Sizes     -------------------------------------------
 
-/// Size of a struct in words including the struct ptr
+/// Size of a struct in words excluding the ptr
 pub fn sizeOfStruct(comptime trait: anytype) u32 {
     _ = AssertIsBuilderCreatorTrait(trait);
     const ptr: Ptr = trait.ptr;
     std.debug.assert(ptr.bits != 0);
     std.debug.assert(ptr.tag() == .@"struct");
 
-    // struct ptr word plus content words
-    return 1 + ptr.@"struct".data_words + ptr.@"struct".ptr_words;
+    return ptr.@"struct".data_words + ptr.@"struct".ptr_words;
 }
 
+/// Size of a composite list in words excluding the ptr.
 pub fn sizeOfCompositeList(comptime trait: anytype, elements: u32) u32 {
     _ = AssertIsBuilderCreatorTrait(trait);
     const ptr: Ptr = trait.ptr;
@@ -1699,11 +1699,11 @@ pub fn sizeOfCompositeList(comptime trait: anytype, elements: u32) u32 {
     const strct = ptr.@"struct";
     const stride = strct.data_words + strct.ptr_words;
 
-    // (stride * elements) + tag word + list ptr word;
-    return (stride * elements) + 2;
+    // (stride * elements) + tag word
+    return (stride * elements) + 1;
 }
 
-/// Size of a list in words including the list ptr.
+/// Size of a list in words excluding the ptr.
 pub fn sizeOfList(comptime trait: anytype, elements: u32) u32 {
     _ = AssertIsBuilderCreatorTrait(trait);
     const ptr: Ptr = trait.ptr;
@@ -1716,7 +1716,7 @@ pub fn sizeOfList(comptime trait: anytype, elements: u32) u32 {
     } else {
         var new_ls = ls;
         new_ls.elements_or_words = std.math.cast(u29, elements) orelse @panic("elements overflow. only max u29 allowed");
-        return new_ls.sizeInWords() + 1;
+        return new_ls.sizeInWords();
     }
 }
 
