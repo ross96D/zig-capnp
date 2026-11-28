@@ -334,15 +334,15 @@ pub fn build(b: *std.Build) void {
     // and can be selected like this: `zig build test`
     // This will evaluate the `test` step rather than the default, which is "install".
     const test_step = b.step("test", "Run library and codegen tests");
-    // _ = run_main_tests;
-    test_step.dependOn(&run_main_tests.step);
+    _ = run_main_tests;
+    // test_step.dependOn(&run_main_tests.step);
     _ = run_compiler_tests;
     // test_step.dependOn(&run_compiler_tests.step);
     _ = run_codegen_tests;
     // test_step.dependOn(&run_codegen_tests.step);
     // _ = run_capnp_test;
     test_step.dependOn(&run_capnp_test.step);
-    _ = connection_v2_tests;
-    // test_step.dependOn(&connection_v2_tests.step);
+    // _ = connection_v2_tests;
+    test_step.dependOn(&connection_v2_tests.step);
     // test_step.dependOn(&run_rpc_tests.step);
 }

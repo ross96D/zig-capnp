@@ -228,31 +228,34 @@ pub const ConnectionV2 = struct {
                     capnp.sizeOfStruct(rpc.Payload.builder_trait) +
                     capnp.sizeOfCompositeList(rpc.CapDescriptor.builder_trait, 1);
 
-                var buffer: [buffer_size]u8 = undefined;
+                var buffer: [buffer_size + capnp.SegmentStore.single_segment_additional_data]u8 align(8) = undefined;
 
-                var response_builder = capnp.MessageBuilder.initBuffer(&buffer);
-                var response_message = response_builder.initRootStruct(
+                var stack_allocator = std.heap.FixedBufferAllocator.init(&buffer);
+                var response_store = try capnp.SegmentStore.init(stack_allocator.allocator(), buffer_size);
+
+                var response_message = response_store.rootStruct(
                     rpc.Message.Builder,
+                    rpc.Message.Reader,
                     rpc.Message.builder_trait,
                 ) catch |err| unreachable_err(err);
-                const returns = response_message.setReturn() catch |err| unreachable_err(err);
+                const returns = response_message.@"return"() catch |err| unreachable_err(err);
 
-                returns.setAnswerId(bootstraps.questionId());
-                returns.setReleaseParamCaps(true);
+                returns.answerId(bootstraps.questionId());
+                returns.releaseParamCaps(true);
 
-                var results = returns.setResults() catch |err| unreachable_err(err);
-                results.content().setCapability(0);
+                var results = returns.results() catch |err| unreachable_err(err);
+                (try results.content()).capability(0);
 
                 var cap_table = try results.capTable();
                 try cap_table.init(1);
-                cap_table.get(0).setSenderHosted(self.bootstrap_cap_id);
+                cap_table.set(0).senderHosted(self.bootstrap_cap_id);
 
-                self.send(&response_builder) catch |err| std.debug.panic("TODO {}", .{err});
+                self.send(&response_store.asSegements()) catch |err| std.debug.panic("TODO {}", .{err});
             },
             .call => {
                 const call = (try message.call()).?;
 
-                self.onCall(&call, byte_segments) catch |err| std.debug.panic("TODO {}", .{err});
+                self.onCall(&call, &segments) catch |err| std.debug.panic("TODO {}", .{err});
             },
             .@"return" => {
                 const returns = (try message.@"return"()).?;
@@ -263,8 +266,10 @@ pub const ConnectionV2 = struct {
                     question.on_return(question.context, &returns);
                     _ = self.questions.remove(question.id);
 
-                    var buffer: [wire.finish_size]u8 = undefined;
-                    const finish_message = try wire.buildFinishInto(&buffer, question.id, true);
+                    const buffer_size = capnp.SegmentStore.single_segment_additional_data + wire.finish_size * 8;
+                    var buffer: [buffer_size]u8 = undefined;
+                    var fixed = std.heap.FixedBufferAllocator.init(&buffer);
+                    const finish_message = wire.finishMessage(&fixed, question.id, true);
                     try self.send(&finish_message);
                 } else {
                     std.log.scoped(.capnp_rpc).debug("{s}: return question id {} but question was not found", .{ self.log_ctx, anwser_id });
@@ -316,7 +321,7 @@ pub const ConnectionV2 = struct {
         }
     }
 
-    fn onCall(self: *ConnectionV2, call: *const rpc.Call.Reader, frame: *const capnp.Segments) !void {
+    fn onCall(self: *ConnectionV2, call: *const rpc.Call.Reader, segments: *const capnp.Segments) !void {
         const answer_id = call.questionId();
         const target = try call.target();
 
@@ -331,7 +336,7 @@ pub const ConnectionV2 = struct {
         const entry = try self.answers.getOrPut(self.allocator, answer_id);
         entry.value_ptr.zero_init();
         entry.value_ptr.id = answer_id;
-        entry.value_ptr.frame = try self.allocator.dupe(u8, frame);
+        entry.value_ptr.call_segments = try segments.copy(self.allocator);
 
         switch (target.which()) {
             .importedCap => {
@@ -359,20 +364,25 @@ pub const ConnectionV2 = struct {
         local: *LocalCapability,
         answer: *Answer,
     ) void {
-        var call_message = capnp.Message.fromViewBytes(answer.frame, self.allocator) catch @panic("TODO");
-        defer call_message.deinit(self.allocator);
+        var call_message = answer.call_segments.rootStruct(
+            rpc.Message.Reader,
+            rpc.Message.reader_trait,
+        ) catch |err| unreachable_err(err);
 
-        const call_message_reader = call_message.getRootStruct(rpc.Message.Reader, rpc.Message.reader_trait) catch |err| unreachable_err(err);
-        const call_reader = (call_message_reader.call() catch |err| unreachable_err(err)).?;
+        const call_reader = (call_message.call() catch |err| unreachable_err(err)).?;
         const params = call_reader.params() catch |err| unreachable_err(err).?;
         const method_id = call_reader.methodId();
 
-        var response = capnp.GrowableMessage.init(self.allocator, message_initial_segment_bytes) catch @panic("TODO");
+        var response = capnp.SegmentStore.init(self.allocator, message_initial_segment_bytes) catch @panic("TODO");
         defer response.deinit();
 
-        var root = response.initRootStruct(rpc.Message.Builder, rpc.Message.builder_trait) catch |err| unreachable_err(err);
-        var results = root.setReturn() catch |err| unreachable_err(err);
-        results.setAnswerId(answer.id);
+        var root = response.rootStruct(
+            rpc.Message.Builder,
+            rpc.Message.Reader,
+            rpc.Message.builder_trait,
+        ) catch |err| unreachable_err(err);
+        var results = root.@"return"() catch |err| unreachable_err(err);
+        results.answerId(answer.id);
 
         var call_context = CallContext{
             .connection = &.{},
@@ -384,16 +394,12 @@ pub const ConnectionV2 = struct {
             @panic("TODO: send exception");
         };
 
-        // TODO: maybe we could just save the growable message as an optimization.
-        const size = response.serializedSize();
-        const response_buffer_cpy = self.allocator.alloc(u8, size) catch @panic("TODO OOM");
-        _ = response.writeToBuffer(response_buffer_cpy) catch |err| unreachable_err(err);
-        answer.return_frame = response_buffer_cpy;
+        answer.return_segments = response.asSegements().copy(self.allocator) catch @panic("TODO");
 
         switch (results.which()) {
             .results => {
                 answer.dispatch_pending(self);
-                self.send(&response.builder) catch @panic("TODO");
+                self.send(&response.asSegements()) catch @panic("TODO");
             },
             else => @panic("TODO"),
         }
@@ -419,7 +425,7 @@ pub const ConnectionV2 = struct {
         };
 
         // promised answer is recieved but not yet processed.
-        if (promised_answer.return_frame.len == 0) {
+        if (promised_answer.return_segments.items.len == 0) {
             const pending_call = try PendingCall.init(self.allocator, answer.id, promise);
             promised_answer.pending_calls.append(&pending_call.node);
 
@@ -498,32 +504,41 @@ pub const PendingQuestion = struct {
     node: std.DoublyLinkedList.Node,
 };
 
-const _empty_byte_slice: [0]u8 = .{};
+const _empty_byte_slice: [0][]align(8) const u8 = .{};
 
 pub const Answer = struct {
     id: u32,
     pending_calls: std.DoublyLinkedList = .{},
     // bytes that decode into a rpc.Message from the call message
-    frame: []const u8 = &_empty_byte_slice,
+    call_segments: capnp.Segments,
     // bytes that decode into a rpc.Message from the return message
-    return_frame: []const u8 = &_empty_byte_slice,
+    return_segments: capnp.Segments = .{ .items = &_empty_byte_slice },
 
     fn zero_init(self: *Answer) void {
         self.id = 0;
         self.pending_calls = .{};
-        self.frame = &_empty_byte_slice;
-        self.return_frame = &_empty_byte_slice;
+        self.call_segments = capnp.Segments{ .items = &_empty_byte_slice };
+        self.return_segments = capnp.Segments{ .items = &_empty_byte_slice };
     }
 
     fn deinit(self: *Answer, allocator: std.mem.Allocator) void {
-        if (self.frame.len > 0) allocator.free(self.frame);
-        if (self.return_frame.len > 0) allocator.free(self.return_frame);
+        if (self.call_segments.items.len > 0) {
+            for (self.call_segments.items) |item| {
+                allocator.free(item);
+            }
+            allocator.free(self.call_segments.items);
+        }
+        if (self.return_segments.items.len > 0) {
+            for (self.return_segments.items) |item| {
+                allocator.free(item);
+            }
+            allocator.free(self.return_segments.items);
+        }
     }
 
     fn dispatch_pending(self: *Answer, conn: *ConnectionV2) void {
-        var msg = capnp.Message.fromViewBytes(self.return_frame, conn.allocator) catch @panic("TODO");
-        defer msg.deinit(conn.allocator);
-        const message = msg.getRootStruct(rpc.Message.Reader, rpc.Message.reader_trait) catch |err| unreachable_err(err);
+        var msg = self.return_segments;
+        const message = msg.rootStruct(rpc.Message.Reader, rpc.Message.reader_trait) catch |err| unreachable_err(err);
         const returns = (message.@"return"() catch |err| unreachable_err(err)).?;
         const payload = (returns.results() catch |err| unreachable_err(err)).?;
 
@@ -606,14 +621,22 @@ const PendingCall = struct {
         const cap_table = payload.capTable() catch @panic("TODO: send exception");
 
         for (self.operations) |op| {
-            switch (value.ptr) {
-                .struct_ => |struct_| {
+            const resolved = value.context.readPtr() catch @panic("TODO: send exception");
+            const ptr = resolved.ptr;
+            const ctx = resolved.context;
+            switch (ptr.tag()) {
+                .@"struct" => {
+                    const strct = ptr.@"struct";
                     const reader = capnp.StructReader{
-                        .context = value.context,
-                        .data_words = struct_.data_words,
-                        .ptr_words = struct_.ptr_words,
+                        .context = ctx,
+                        .data_words = strct.data_words,
+                        .ptr_words = strct.ptr_words,
                     };
-                    value = reader.readPtrField(capnp.AnyPointerReader, op.pointer_field) catch @panic("TODO send exception in pending call");
+                    value = reader.readPtrField(
+                        capnp.AnyPointerReader,
+                        capnp.AnyPointerReader.creator_trait,
+                        op.pointer_field,
+                    ) catch @panic("TODO send exception in pending call");
                 },
                 else => @panic("TODO send exception in pending call"),
             }
@@ -627,8 +650,6 @@ const PendingCall = struct {
     }
 };
 
-/// RPC control messages are usually small. Avoid `MessageBuilder`'s 64 KiB
-/// default reservation for every request/response.
 const message_initial_segment_bytes: u32 = 1024;
 
 /// `MessageBuilder` stores at most 16 segments. Header size for 16 segments is
@@ -639,7 +660,14 @@ inline fn unreachable_err(err: anyerror) noreturn {
     std.debug.panicExtra(@returnAddress(), "unreachable {}", .{err});
 }
 
-test "_" {
+test "compiles" {
     std.testing.refAllDecls(@This());
     std.testing.refAllDecls(ConnectionV2);
+    std.testing.refAllDecls(Question);
+    std.testing.refAllDecls(Answer);
+    std.testing.refAllDecls(CallContext);
+    std.testing.refAllDecls(ConnectionContext);
+    std.testing.refAllDecls(ExportedCapability);
+    std.testing.refAllDecls(ImportedCapability);
+    std.testing.refAllDecls(LocalCapability);
 }
