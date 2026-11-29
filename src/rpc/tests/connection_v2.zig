@@ -74,23 +74,32 @@ fn onCallReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) void {
 }
 
 const ReturnCapState = struct {
-    export_id: u32 = 0,
+    result_export: u32 = 0,
 };
 
-/// Same as `echoDispatch`, but also advertises a capability in the result cap
-/// table. `context` points at a `ReturnCapState` holding the export id.
+/// Same as `echoDispatch`, but also exports a fresh capability and advertises
+/// it in the result cap table. `context` points at a `ReturnCapState`.
 fn returnCapabilityDispatch(context: ?*anyopaque, method_id: u16, call: *CallContext) !void {
     if (method_id != 0) return error.MethodNotFound;
 
     const state: *ReturnCapState = @ptrCast(@alignCast(context.?));
     const request = try (try call.params.content()).asText();
 
+    // The descriptor written below creates the export's only wire reference.
+    // No local handle is kept, so `Finish(releaseResultCaps = true)` must
+    // destroy it.
+    state.result_export = try call.context.createLocalCap(.{
+        .context = null,
+        .interface_id = echo_interface_id,
+        .dispatch = echoDispatch,
+    });
+
     var results = try call.results.results();
     try (try results.content()).text(request);
 
     var cap_table = try results.capTable();
     try cap_table.init(1);
-    cap_table.set(0).senderHosted(state.export_id);
+    cap_table.set(0).senderHosted(state.result_export);
 }
 
 /// Flush `sender`'s outbox and deliver every complete frame to `conn`.
@@ -179,7 +188,7 @@ test "bootstrap then call the echo bootstrap interface" {
         .fill_params = .{
             .context = null,
             .cb = struct {
-                fn cb(_: ?*anyopaque, payload: *rpc.Payload.Builder) void {
+                fn cb(_: ?*anyopaque, _: connection.ConnectionContext, payload: *rpc.Payload.Builder) void {
                     const content = payload.content() catch unreachable;
                     content.text(echo_request) catch unreachable;
                 }
@@ -226,7 +235,7 @@ test "call on a bootstrap promise" {
         .fill_params = .{
             .context = null,
             .cb = struct {
-                fn cb(_: ?*anyopaque, payload: *rpc.Payload.Builder) void {
+                fn cb(_: ?*anyopaque, _: connection.ConnectionContext, payload: *rpc.Payload.Builder) void {
                     const content = payload.content() catch unreachable;
                     content.text(echo_request) catch unreachable;
                 }
@@ -257,31 +266,26 @@ test "finish with releaseResultCaps releases result exports" {
     const server_transport = pipe.endpoint(.a);
     const client_transport = pipe.endpoint(.b);
 
-    // Export an echo capability. It starts with no wire references: the only
-    // one is created when the capability is written into the Return's cap
-    // table below.
+    // The called capability. Its dispatch exports a second capability and
+    // names it in the answer's result cap table; that second export is the
+    // one `Finish(releaseResultCaps = true)` must release.
     var cap_state = ReturnCapState{};
-    const exported = try server.exports.add(testing.allocator, .{
-        .id = 0,
-        .ref_count = 0,
-        .local = .{
-            .context = &cap_state,
-            .interface_id = echo_interface_id,
-            .dispatch = returnCapabilityDispatch,
-        },
+    try server.setBootstrap(.{
+        .context = &cap_state,
+        .interface_id = echo_interface_id,
+        .dispatch = returnCapabilityDispatch,
     });
-    server.exports.get(exported).?.id = exported;
-    cap_state.export_id = exported;
+    const target = server.bootstrap_cap_id;
 
     const call = connection.CallD{
         .interface_id = echo_interface_id,
         .method_id = 0,
         .send_results_to = .caller,
-        .target = .{ .imported_cap = exported },
+        .target = .{ .imported_cap = target },
         .fill_params = .{
             .context = null,
             .cb = struct {
-                fn cb(_: ?*anyopaque, payload: *rpc.Payload.Builder) void {
+                fn cb(_: ?*anyopaque, _: connection.ConnectionContext, payload: *rpc.Payload.Builder) void {
                     const content = payload.content() catch unreachable;
                     content.text("release me") catch unreachable;
                 }
@@ -292,21 +296,26 @@ test "finish with releaseResultCaps releases result exports" {
     var call_state = CallState{};
     _ = try client.makeCall(call, &call_state, onCallReturn);
 
-    // 1. Deliver the Call. Producing the answer writes `exported` into the
-    //    Return's cap table.
+    // 1. Deliver the Call. Producing the answer exports the result capability
+    //    and writes it into the Return's cap table.
     try transfer(client_transport, server_transport, &server, testing.allocator);
-    try testing.expect(server.exports.contains(exported));
+    const result_export = cap_state.result_export;
+    try testing.expect(result_export != 0);
+    try testing.expect(server.exports.contains(result_export));
 
     // 2. Deliver the Return. `onCallReturn` does not take the capability, so
     //    the client queues Finish(releaseResultCaps = true) after it.
     try transfer(server_transport, client_transport, &client, testing.allocator);
     try testing.expect(call_state.done);
-    try testing.expect(server.exports.contains(exported));
+    try testing.expect(server.exports.contains(result_export));
 
     // 3. Deliver the Finish. The caller released the result capability
     //    implicitly, so the callee must drop the export's wire reference.
     //    Nothing else references it, so it is destroyed.
     try transfer(client_transport, server_transport, &server, testing.allocator);
     try testing.expectEqualStrings("release me", call_state.text());
-    try testing.expect(!server.exports.contains(exported));
+    try testing.expect(!server.exports.contains(result_export));
+
+    // The called capability is a separate export and must survive.
+    try testing.expect(server.exports.contains(target));
 }

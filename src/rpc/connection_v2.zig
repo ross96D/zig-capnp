@@ -178,7 +178,7 @@ pub const ConnectionV2 = struct {
         );
         var call = try root.call();
         call.questionId(question.id);
-        calld.copyTo(&call);
+        calld.copyTo(self, &call);
 
         try self.send(store.asSegements());
 
@@ -447,7 +447,7 @@ pub const ConnectionV2 = struct {
         var returns = response.returnBuilder() catch |err| unreachable_err(err);
 
         var call_context = CallContext{
-            .connection = &.{},
+            .context = .{ .conn = self },
             .params = &params,
             .results = &returns,
         };
@@ -533,10 +533,22 @@ const ReturnMessage = struct {
     }
 };
 
-pub const ConnectionContext = struct {};
+pub const ConnectionContext = struct {
+    conn: *ConnectionV2,
+
+    pub fn createLocalCap(self: ConnectionContext, cap: LocalCapability) !u32 {
+        const id = try self.conn.exports.add(self.conn.allocator, .{
+            .id = 0,
+            .local = cap,
+            .ref_count = 0,
+        });
+        self.conn.exports.get(id).?.id = id;
+        return id;
+    }
+};
 
 pub const CallContext = struct {
-    connection: *const ConnectionContext,
+    context: ConnectionContext,
     params: *const rpc.Payload.Reader,
     results: *rpc.Return.Builder,
 };
@@ -761,13 +773,13 @@ pub const CallD = struct {
 
     pub const FillParams = struct {
         context: ?*anyopaque,
-        cb: *const fn (?*anyopaque, *rpc.Payload.Builder) void,
+        cb: *const fn (?*anyopaque, ConnectionContext, *rpc.Payload.Builder) void,
 
         pub fn @"void"() FillParams {
             return .{
                 .context = null,
                 .cb = (struct {
-                    fn empty(_: ?*anyopaque, _: *rpc.Payload.Builder) void {}
+                    fn empty(_: ?*anyopaque, _: ConnectionContext, _: *rpc.Payload.Builder) void {}
                 }).empty,
             };
         }
@@ -814,7 +826,7 @@ pub const CallD = struct {
 
     target: MessageTargetD,
 
-    pub fn copyTo(self: *const CallD, call: *rpc.Call.Builder) void {
+    pub fn copyTo(self: *const CallD, conn: *ConnectionV2, call: *rpc.Call.Builder) void {
         call.interfaceId(self.interface_id);
         call.methodId(self.method_id);
         call.allowThirdPartyTailCall(self.allow_third_party_call);
@@ -841,7 +853,7 @@ pub const CallD = struct {
             },
         }
         var params = call.params() catch |err| unreachable_err(err);
-        self.fill_params.cb(self.fill_params.context, &params);
+        self.fill_params.cb(self.fill_params.context, .{ .conn = conn }, &params);
     }
 };
 
