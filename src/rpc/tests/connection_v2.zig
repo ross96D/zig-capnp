@@ -73,6 +73,42 @@ fn onCallReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) void {
     state.done = true;
 }
 
+const ReturnCapState = struct {
+    export_id: u32 = 0,
+};
+
+/// Same as `echoDispatch`, but also advertises a capability in the result cap
+/// table. `context` points at a `ReturnCapState` holding the export id.
+fn returnCapabilityDispatch(context: ?*anyopaque, method_id: u16, call: *CallContext) !void {
+    if (method_id != 0) return error.MethodNotFound;
+
+    const state: *ReturnCapState = @ptrCast(@alignCast(context.?));
+    const request = try (try call.params.content()).asText();
+
+    var results = try call.results.results();
+    try (try results.content()).text(request);
+
+    var cap_table = try results.capTable();
+    try cap_table.init(1);
+    cap_table.set(0).senderHosted(state.export_id);
+}
+
+/// Flush `sender`'s outbox and deliver every complete frame to `conn`.
+fn transfer(
+    sender: transport.Transport,
+    receiver: transport.Transport,
+    conn: *ConnectionV2,
+    allocator: std.mem.Allocator,
+) !void {
+    try sender.flush();
+
+    while (try receiver.receive(allocator)) |segments| {
+        conn.onMessage(segments) catch |err| std.debug.panic("unexpected {}", .{err});
+        for (segments.items) |item| allocator.free(item);
+        allocator.free(segments.items);
+    }
+}
+
 fn pump(pipe: *Pipe, client: *ConnectionV2, server: *ConnectionV2) !void {
     const server_transport = pipe.endpoint(.a);
     const client_transport = pipe.endpoint(.b);
@@ -206,4 +242,71 @@ test "call on a bootstrap promise" {
     try testing.expect(bootstrap_state.done);
     try testing.expect(call_state.done);
     try testing.expectEqualStrings(echo_request, call_state.text());
+}
+
+test "finish with releaseResultCaps releases result exports" {
+    const pipe = try Pipe.init(testing.allocator, .{});
+    defer pipe.deinit();
+
+    var server = ConnectionV2.init(testing.allocator, pipe.endpoint(.a), "server");
+    defer server.destroy();
+
+    var client = ConnectionV2.init(testing.allocator, pipe.endpoint(.b), "client");
+    defer client.destroy();
+
+    const server_transport = pipe.endpoint(.a);
+    const client_transport = pipe.endpoint(.b);
+
+    // Export an echo capability. It starts with no wire references: the only
+    // one is created when the capability is written into the Return's cap
+    // table below.
+    var cap_state = ReturnCapState{};
+    const exported = try server.exports.add(testing.allocator, .{
+        .id = 0,
+        .ref_count = 0,
+        .local = .{
+            .context = &cap_state,
+            .interface_id = echo_interface_id,
+            .dispatch = returnCapabilityDispatch,
+        },
+    });
+    server.exports.get(exported).?.id = exported;
+    cap_state.export_id = exported;
+
+    const call = connection.CallD{
+        .interface_id = echo_interface_id,
+        .method_id = 0,
+        .send_results_to = .caller,
+        .target = .{ .imported_cap = exported },
+        .fill_params = .{
+            .context = null,
+            .cb = struct {
+                fn cb(_: ?*anyopaque, payload: *rpc.Payload.Builder) void {
+                    const content = payload.content() catch unreachable;
+                    content.text("release me") catch unreachable;
+                }
+            }.cb,
+        },
+    };
+
+    var call_state = CallState{};
+    _ = try client.makeCall(call, &call_state, onCallReturn);
+
+    // 1. Deliver the Call. Producing the answer writes `exported` into the
+    //    Return's cap table.
+    try transfer(client_transport, server_transport, &server, testing.allocator);
+    try testing.expect(server.exports.contains(exported));
+
+    // 2. Deliver the Return. `onCallReturn` does not take the capability, so
+    //    the client queues Finish(releaseResultCaps = true) after it.
+    try transfer(server_transport, client_transport, &client, testing.allocator);
+    try testing.expect(call_state.done);
+    try testing.expect(server.exports.contains(exported));
+
+    // 3. Deliver the Finish. The caller released the result capability
+    //    implicitly, so the callee must drop the export's wire reference.
+    //    Nothing else references it, so it is destroyed.
+    try transfer(client_transport, server_transport, &server, testing.allocator);
+    try testing.expectEqualStrings("release me", call_state.text());
+    try testing.expect(!server.exports.contains(exported));
 }
