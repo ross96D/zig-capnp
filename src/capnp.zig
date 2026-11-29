@@ -1791,7 +1791,7 @@ pub const Deserializer = struct {
         return std.math.add(u32, raw, 1) catch return error.InvalidSegmentCount;
     }
 
-    pub fn parse(bytes: []align(8) const u8, segments: *[][]align(8) const u8) SerializationError!void {
+    pub fn parse(bytes: []align(8) const u8, segments: *[][]align(8) const u8) SerializationError!usize {
         if (bytes.len < 8) return error.MessageEndsPrematurely;
         const count = try readSegmentCount(bytes);
         if (count > segments.len) return SerializationError.InvalidSegmentCount;
@@ -1812,6 +1812,7 @@ pub const Deserializer = struct {
             segments.*[i] = @alignCast(bytes[start..end]);
             start = end;
         }
+        return start;
     }
 };
 

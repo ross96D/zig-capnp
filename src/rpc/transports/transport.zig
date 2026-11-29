@@ -126,9 +126,9 @@ pub const testing = struct {
         options: Options,
 
         /// Bytes queued by an endpoint that `flush` has not moved yet.
-        pending: [2]std.ArrayList(u8) = .{ .empty, .empty },
+        pending: [2]std.ArrayListAligned(u8, .@"8") = .{ .empty, .empty },
         /// Bytes moved to an endpoint that `receive` has not handed out yet.
-        inbound: [2]std.ArrayList(u8) = .{ .empty, .empty },
+        inbound: [2]std.ArrayListAligned(u8, .@"8") = .{ .empty, .empty },
         /// The peer is gone: no more bytes will arrive, `send` and `flush`
         /// report `Closed`, and `receive` reports it once no complete frame is
         /// left.
@@ -241,14 +241,30 @@ pub const testing = struct {
             if (self.closed[index]) return error.Closed;
 
             const queue = &self.inbound[index];
-            if (try scanFrame(queue.items, self.options)) |frame_len| {
-                const frame = allocator.alloc(u8, frame_len) catch return error.OutOfMemory;
-                @memcpy(frame, queue.items[0..frame_len]);
+            if (queue.items.len < 4) return null;
 
-                std.mem.copyForwards(u8, queue.items[0..], queue.items[frame_len..]);
-                queue.shrinkRetainingCapacity(queue.items.len - frame_len);
+            const segment_count = capnp.Deserializer.readSegmentCount(queue.items) catch return Transport.Error.ProtocolError;
 
-                return frame;
+            if (segment_count > 0) {
+                var segments = try allocator.alloc([]align(8) const u8, segment_count);
+                const frame_end = capnp.Deserializer.parse(queue.items, &segments) catch |err| {
+                    switch (err) {
+                        error.MessageEndsPrematurely => return null,
+                        else => return Transport.Error.ProtocolError,
+                    }
+                };
+
+                for (segments) |*segm| {
+                    const new_sgm = try allocator.alignedAlloc(u8, .@"8", segm.len);
+                    @memcpy(new_sgm, segm.*);
+                    segm.* = new_sgm;
+                }
+
+                // stupid shit cause we dont use a real queue
+                std.mem.copyForwards(u8, queue.items[0..], queue.items[frame_end..]);
+                queue.shrinkRetainingCapacity(queue.items.len - frame_end);
+
+                return .{ .items = segments };
             }
 
             if (self.eof_in[index]) return error.Closed;
@@ -322,35 +338,6 @@ pub const testing = struct {
             std.mem.copyForwards(u8, queue.items[0..], queue.items[count..]);
             queue.shrinkRetainingCapacity(queue.items.len - count);
             self.notify(peer);
-        }
-
-        /// Length of the complete frame at the front of `bytes`, `null` if more
-        /// bytes are needed, or `ProtocolError` if the segment table is
-        /// invalid. Mirrors the framing accepted by `capnp.Message`.
-        fn scanFrame(bytes: []const u8, options: Options) Transport.Error!?usize {
-            if (bytes.len < 4) return null;
-
-            const segment_count = std.mem.readInt(u32, bytes[0..4], .little) + 1;
-            if (segment_count >= options.max_segments) return error.ProtocolError;
-
-            const table_bytes = std.math.mul(usize, segment_count, 4) catch
-                return error.ProtocolError;
-            const data_offset = std.mem.alignForward(usize, 4 + table_bytes, 8);
-            if (bytes.len < data_offset) return null;
-
-            var total = data_offset;
-            var i: usize = 0;
-            while (i < segment_count) : (i += 1) {
-                const words = std.mem.readInt(u32, bytes[4 + i * 4 ..][0..4], .little);
-                const segment_bytes = std.math.mul(usize, words, 8) catch
-                    return error.ProtocolError;
-                total = std.math.add(usize, total, segment_bytes) catch
-                    return error.ProtocolError;
-                if (total > options.max_message_bytes) return error.ProtocolError;
-            }
-
-            if (bytes.len < total) return null;
-            return total;
         }
     };
 };

@@ -123,7 +123,7 @@ pub const ConnectionV2 = struct {
         self: *ConnectionV2,
         context: ?*anyopaque,
         on_return: fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
-    ) !QuestionId {
+    ) !*Question {
         const buffer_size = wire.bootstrap_size + capnp.SegmentStore.single_segment_additional_data;
         var buffer: [buffer_size]u8 = undefined;
         var stack_allocator = std.heap.FixedBufferAllocator.init(&buffer);
@@ -147,7 +147,7 @@ pub const ConnectionV2 = struct {
 
         try self.send(store.asSegements());
 
-        return question.id;
+        return question;
     }
 
     // pub fn beginCall(self: *ConnectionV2, interface_id: u64, method_id: u16) *Question {}
@@ -164,7 +164,7 @@ pub const ConnectionV2 = struct {
         calld: CallD,
         context: ?*anyopaque,
         on_return: fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
-    ) !QuestionId {
+    ) !*Question {
         var store = try capnp.SegmentStore.init(self.allocator, message_initial_segment_bytes);
         defer store.deinit();
 
@@ -182,7 +182,7 @@ pub const ConnectionV2 = struct {
 
         try self.send(store.asSegements());
 
-        return question.id;
+        return question;
     }
 
     /// Send a message without flattening it into a single allocation.
@@ -192,6 +192,15 @@ pub const ConnectionV2 = struct {
             // Deinitialize connection.
             return err;
         };
+    }
+
+    fn getOrCreateAnswer(self: *ConnectionV2, answer_id: AnswerId) !*Answer {
+        const entry = try self.answers.getOrPut(self.allocator, answer_id);
+        if (!entry.found_existing) {
+            entry.value_ptr.zero_init();
+            entry.value_ptr.id = answer_id;
+        }
+        return entry.value_ptr; // note: only valid until the next answers insert
     }
 
     fn newQuestion(
@@ -234,10 +243,10 @@ pub const ConnectionV2 = struct {
                     @panic("TODO send exception no bootstrap interface");
                 }
 
-                const buffer_size = comptime capnp.sizeOfStruct(rpc.Message.builder_trait) +
+                const buffer_size = 8 * (1 + comptime capnp.sizeOfStruct(rpc.Message.builder_trait) +
                     capnp.sizeOfStruct(rpc.Return.builder_trait) +
                     capnp.sizeOfStruct(rpc.Payload.builder_trait) +
-                    capnp.sizeOfCompositeList(rpc.CapDescriptor.builder_trait, 1);
+                    capnp.sizeOfCompositeList(rpc.CapDescriptor.builder_trait, 1));
 
                 var buffer: [buffer_size + capnp.SegmentStore.single_segment_additional_data]u8 align(8) = undefined;
 
@@ -260,6 +269,15 @@ pub const ConnectionV2 = struct {
                 var cap_table = try results.capTable();
                 try cap_table.init(1);
                 cap_table.set(0).senderHosted(self.bootstrap_cap_id);
+                std.log.scoped(.capnp_rpc).debug(
+                    "{s}: bootstrap response with cap_id {} to question_id {}",
+                    .{ self.log_ctx, self.bootstrap_cap_id, bootstraps.questionId() },
+                );
+
+                const answer = try self.getOrCreateAnswer(bootstraps.questionId());
+                answer.return_segments = try response_store.asSegements().copy(self.allocator);
+                // TODO: is saving this necessary?
+                // answer.call_segments = try segments.copy(self.allocator);
 
                 self.send(response_store.asSegements()) catch |err| std.debug.panic("TODO {}", .{err});
             },
@@ -286,9 +304,22 @@ pub const ConnectionV2 = struct {
                     std.log.scoped(.capnp_rpc).debug("{s}: return question id {} but question was not found", .{ self.log_ctx, anwser_id });
                 }
             },
-            .finish => {
+            .finish => blk: {
                 const finish = (try message.finish()).?;
-                _ = finish;
+                const answer_id = finish.questionId();
+
+                std.log.scoped(.capnp_rpc).debug(
+                    "{s}: on finish to question_id {}",
+                    .{ self.log_ctx, answer_id },
+                );
+
+                const answer = self.answers.getPtr(answer_id) orelse break :blk;
+                answer.dispatchPending(self);
+                if (finish.releaseResultCaps()) {
+                    std.log.scoped(.capnp_rpc).warn("TODO: releaseResultCaps", .{});
+                }
+                answer.deinit(self.allocator);
+                _ = self.answers.remove(answer_id);
             },
             // ------------- Level 1 features -------------
             .resolve => {
@@ -344,13 +375,16 @@ pub const ConnectionV2 = struct {
             },
         }
 
-        const entry = try self.answers.getOrPut(self.allocator, answer_id);
-        entry.value_ptr.zero_init();
-        entry.value_ptr.id = answer_id;
-        entry.value_ptr.call_segments = try segments.copy(self.allocator);
+        const answer = try self.getOrCreateAnswer(answer_id);
+        answer.call_segments = try segments.copy(self.allocator);
 
         switch (target.which()) {
             .importedCap => {
+                std.log.scoped(.capnp_rpc).debug(
+                    "{s}: on call with with question_id {} target importedCap {}",
+                    .{ self.log_ctx, answer_id, target.importedCap().? },
+                );
+
                 const cap = target.importedCap().?;
 
                 const expo = self.exports.get(cap) orelse {
@@ -358,11 +392,17 @@ pub const ConnectionV2 = struct {
                 };
                 std.log.scoped(.capnp_rpc).debug("{s}: call on imported capability 0x{x}", .{ self.log_ctx, cap });
 
-                self.dispatchLocalCapabilityCall(&expo.local, entry.value_ptr);
+                self.dispatchLocalCapabilityCall(&expo.local, answer);
             },
             .promisedAnswer => {
                 const promise = (try target.promisedAnswer()).?;
-                self.onCallPromisedAnswer(entry.value_ptr, &promise) catch |err| std.debug.panic("TODO: {}", .{err});
+
+                std.log.scoped(.capnp_rpc).debug(
+                    "{s}: on call with with question_id {} target promisedAnswer {}",
+                    .{ self.log_ctx, answer_id, promise.questionId() },
+                );
+
+                self.onCallPromisedAnswer(answer, &promise) catch |err| std.debug.panic("TODO: {}", .{err});
             },
             else => {
                 @panic("TODO: send unsuported target");
@@ -409,7 +449,7 @@ pub const ConnectionV2 = struct {
 
         switch (results.which()) {
             .results => {
-                answer.dispatch_pending(self);
+                answer.dispatchPending(self);
                 self.send(response.asSegements()) catch @panic("TODO");
             },
             else => @panic("TODO"),
@@ -424,14 +464,11 @@ pub const ConnectionV2 = struct {
         const promised_answer_id = promise.questionId();
 
         const promised_answer = self.answers.getPtr(promised_answer_id) orelse {
-            var new_answer: Answer = undefined;
-            new_answer.zero_init();
-            new_answer.id = promised_answer_id;
+            const new_answer = try self.getOrCreateAnswer(promised_answer_id);
 
             const pending_call = try PendingCall.init(self.allocator, answer.id, promise);
             new_answer.pending_calls.append(&pending_call.node);
 
-            try self.answers.put(self.allocator, promised_answer_id, new_answer);
             return;
         };
 
@@ -443,9 +480,29 @@ pub const ConnectionV2 = struct {
             return;
         }
 
-        // const returns = promised_answer.return_frame orelse {};
-        // _ = returns;
-        @panic("TODO: answer is already here. Use it");
+        const segments = promised_answer.return_segments;
+        const msg = segments.rootStruct(rpc.Message.Reader, rpc.Message.reader_trait) catch |err| unreachable_err(err);
+        const returns = (msg.@"return"() catch |err| unreachable_err(err)).?;
+        const payload = (returns.results() catch |err| unreachable_err(err)).?;
+
+        const pending_call = try PendingCall.init(self.allocator, answer.id, promise);
+        defer pending_call.deinit(self.allocator);
+
+        const cap_descriptor = pending_call.apply_transform(&payload);
+        switch (cap_descriptor.which()) {
+            .none => @panic("TODO: how to handle this?"),
+            // the author of the answer is the current vat
+            // so this capability is in our exports
+            .senderHosted => {
+                const cap_index = cap_descriptor.senderHosted().?;
+                const capability = self.exports.get(cap_index) orelse {
+                    @panic("TODO: send exception");
+                };
+
+                self.dispatchLocalCapabilityCall(&capability.local, answer);
+            },
+            else => @panic("TODO"),
+        }
     }
 };
 
@@ -547,14 +604,18 @@ pub const Answer = struct {
         }
     }
 
-    fn dispatch_pending(self: *Answer, conn: *ConnectionV2) void {
+    fn dispatchPending(self: *Answer, conn: *ConnectionV2) void {
         var msg = self.return_segments;
+        std.debug.assert(msg.items.len > 0);
+
         const message = msg.rootStruct(rpc.Message.Reader, rpc.Message.reader_trait) catch |err| unreachable_err(err);
         const returns = (message.@"return"() catch |err| unreachable_err(err)).?;
         const payload = (returns.results() catch |err| unreachable_err(err)).?;
 
         while (self.pending_calls.popFirst()) |node| {
             const pending: *PendingCall = @fieldParentPtr("node", node);
+            defer pending.deinit(conn.allocator);
+
             const pending_answer = conn.answers.getPtr(pending.answer_id) orelse @panic("BUG: pending answer released but pending call is alive");
             const cap_descriptor = pending.apply_transform(&payload);
 
@@ -578,6 +639,8 @@ pub const Answer = struct {
 
 const Op = struct {
     pointer_field: u16,
+
+    const empty: [0]Op = .{};
 };
 
 const PendingCall = struct {
@@ -676,7 +739,7 @@ inline fn unreachable_err(err: anyerror) noreturn {
 pub const CallD = struct {
     pub const PromisedAnswer = struct {
         question_id: QuestionId,
-        transforms: []Op,
+        transforms: []Op = &Op.empty,
     };
 
     pub const MessageTargetD = union(enum) {
@@ -750,6 +813,20 @@ pub const CallD = struct {
             .yourself => call.sendResultsTo().yourself(),
             .thirdParty => @panic("TODO"),
             else => unreachable,
+        }
+        var target = call.target() catch |err| unreachable_err(err);
+        switch (self.target) {
+            .imported_cap => |v| target.importedCap(v),
+            .promised_answer => |v| {
+                const promised_answer = target.promisedAnswer() catch |err| unreachable_err(err);
+                promised_answer.questionId(v.question_id);
+                var transforms = promised_answer.transform() catch |err| unreachable_err(err);
+                transforms.init(@intCast(v.transforms.len)) catch |err| unreachable_err(err);
+                for (v.transforms, 0..) |t, i| {
+                    const op = transforms.set(@intCast(i));
+                    op.getPointerField(t.pointer_field);
+                }
+            },
         }
         var params = call.params() catch |err| unreachable_err(err);
         self.fill_params.cb(self.fill_params.context, &params);

@@ -160,6 +160,7 @@ pub fn build(b: *std.Build) void {
         },
         .use_llvm = true,
     });
+    const run_connection_v2_tests = b.addRunArtifact(connection_v2_tests);
 
     // const install_connection_v2_tests = b.addInstallBinFile(
     //     connection_v2_tests.getEmittedBin(),
@@ -343,6 +344,6 @@ pub fn build(b: *std.Build) void {
     _ = run_capnp_test;
     // test_step.dependOn(&run_capnp_test.step);
     // _ = connection_v2_tests;
-    test_step.dependOn(&connection_v2_tests.step);
+    test_step.dependOn(&run_connection_v2_tests.step);
     // test_step.dependOn(&run_rpc_tests.step);
 }

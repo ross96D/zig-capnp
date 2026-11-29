@@ -33,8 +33,6 @@ const BootstrapState = struct {
     capability: u32 = 0xDEAD_BEEF,
 };
 
-/// Bootstrap answers carry the new capability in slot 0 of the payload's
-/// capability table.
 fn onBootstrapReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) void {
     const state: *BootstrapState = @ptrCast(@alignCast(context.?));
 
@@ -42,6 +40,8 @@ fn onBootstrapReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) vo
         @panic("bootstrap answer has no payload");
     const cap_table = payload.capTable() catch @panic("bootstrap answer has no cap table");
     const descriptor = cap_table.get(0);
+
+    std.log.scoped(.onBootstrapReturn).info("call bootstrap state with {} {?}", .{ descriptor.which(), descriptor.senderHosted() });
 
     state.capability = descriptor.senderHosted() orelse
         @panic("bootstrap capability is not senderHosted");
@@ -73,8 +73,6 @@ fn onCallReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) void {
     state.done = true;
 }
 
-/// Move queued frames between the two endpoints until neither side makes
-/// progress any more.
 fn pump(pipe: *Pipe, client: *ConnectionV2, server: *ConnectionV2) !void {
     const server_transport = pipe.endpoint(.a);
     const client_transport = pipe.endpoint(.b);
@@ -87,15 +85,24 @@ fn pump(pipe: *Pipe, client: *ConnectionV2, server: *ConnectionV2) !void {
         try client_transport.flush();
 
         while (try server_transport.receive(testing.allocator)) |segments| {
-            // `onMessage` takes ownership of the frame.
             server.onMessage(segments) catch |err| std.debug.panic("unexpected {}", .{err});
-            testing.allocator.free(segments.items);
+            {
+                for (segments.items) |item| {
+                    testing.allocator.free(item);
+                }
+                testing.allocator.free(segments.items);
+            }
             progressed = true;
         }
 
         while (try client_transport.receive(testing.allocator)) |segments| {
             client.onMessage(segments) catch |err| std.debug.panic("unexpected {}", .{err});
-            testing.allocator.free(segments.items);
+            {
+                for (segments.items) |item| {
+                    testing.allocator.free(item);
+                }
+                testing.allocator.free(segments.items);
+            }
             progressed = true;
         }
 
@@ -128,32 +135,20 @@ test "bootstrap then call the echo bootstrap interface" {
     try pump(pipe, &client, &server);
     try testing.expect(bootstrap_state.done);
 
-    // 2. Build a call aimed at the capability we just received.
-    //     var store = try capnp.SegmentStore.init(testing.allocator, 1024);
-    //     defer store.deinit();
-    //
-    //     var root = try store.rootStruct(
-    //         rpc.Message.Builder,
-    //         rpc.Message.Reader,
-    //         rpc.Message.builder_trait,
-    //     );
-    // var call = try root.call();
-
-    // var target = try call.target();
-    // target.importedCap(bootstrap_state.capability);
-
-    // call.methodId(0);
-    // call.sendResultsTo().caller();
-
-    // var params = try call.params();
-    // try (try params.content()).text(echo_request);
-
     const call = connection.CallD{
         .interface_id = echo_interface_id,
         .method_id = 0,
         .send_results_to = .caller,
         .target = .{ .imported_cap = bootstrap_state.capability },
-        .fill_params = .void(),
+        .fill_params = .{
+            .context = null,
+            .cb = struct {
+                fn cb(_: ?*anyopaque, payload: *rpc.Payload.Builder) void {
+                    const content = payload.content() catch unreachable;
+                    content.text(echo_request) catch unreachable;
+                }
+            }.cb,
+        },
     };
 
     var call_state = CallState{};
@@ -161,6 +156,54 @@ test "bootstrap then call the echo bootstrap interface" {
 
     // 3. Pump until the echo answer comes back.
     try pump(pipe, &client, &server);
+    try testing.expect(call_state.done);
+    try testing.expectEqualStrings(echo_request, call_state.text());
+}
+
+test "call on a bootstrap promise" {
+    const pipe = try Pipe.init(testing.allocator, .{});
+    defer pipe.deinit();
+
+    var server = ConnectionV2.init(testing.allocator, pipe.endpoint(.a), "server");
+    defer server.destroy();
+
+    var client = ConnectionV2.init(testing.allocator, pipe.endpoint(.b), "client");
+    defer client.destroy();
+
+    try server.setBootstrap(LocalCapability{
+        .context = null,
+        .interface_id = echo_interface_id,
+        .dispatch = echoDispatch,
+    });
+
+    var bootstrap_state = BootstrapState{};
+    const provider = try client.bootstrap(&bootstrap_state, onBootstrapReturn);
+
+    const call = connection.CallD{
+        .interface_id = echo_interface_id,
+        .method_id = 0,
+        .send_results_to = .caller,
+        .target = .{ .promised_answer = .{
+            .question_id = provider.id,
+            .transforms = &.{},
+        } },
+        .fill_params = .{
+            .context = null,
+            .cb = struct {
+                fn cb(_: ?*anyopaque, payload: *rpc.Payload.Builder) void {
+                    const content = payload.content() catch unreachable;
+                    content.text(echo_request) catch unreachable;
+                }
+            }.cb,
+        },
+    };
+
+    var call_state = CallState{};
+    _ = try client.makeCall(call, &call_state, onCallReturn);
+
+    // 3. Pump until the echo answer comes back.
+    try pump(pipe, &client, &server);
+    try testing.expect(bootstrap_state.done);
     try testing.expect(call_state.done);
     try testing.expectEqualStrings(echo_request, call_state.text());
 }

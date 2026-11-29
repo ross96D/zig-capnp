@@ -67,7 +67,7 @@ pub fn segmentsFromFile(file: std.Io.File, io: std.Io, buffer_user: *[]align(8) 
     const count = try capnp.Deserializer.readSegmentCount(@alignCast(buffer));
     var segments = try allocator.alloc([]align(8) const u8, count);
 
-    try capnp.Deserializer.parse(@alignCast(buffer), &segments);
+    _ = try capnp.Deserializer.parse(@alignCast(buffer), &segments);
 
     return .{ .items = segments };
 }
