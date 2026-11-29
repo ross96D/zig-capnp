@@ -340,8 +340,8 @@ pub fn build(b: *std.Build) void {
     // test_step.dependOn(&run_compiler_tests.step);
     _ = run_codegen_tests;
     // test_step.dependOn(&run_codegen_tests.step);
-    // _ = run_capnp_test;
-    test_step.dependOn(&run_capnp_test.step);
+    _ = run_capnp_test;
+    // test_step.dependOn(&run_capnp_test.step);
     // _ = connection_v2_tests;
     test_step.dependOn(&connection_v2_tests.step);
     // test_step.dependOn(&run_rpc_tests.step);

@@ -1739,6 +1739,21 @@ pub const Serializer = struct {
         if (size > buffer.len) {
             return SerializationError.NoSpaceLeft;
         }
+
+        const header_end = try serializeHeader(segments, buffer);
+        const segment_count = segments.items.len;
+
+        var start = header_end;
+        for (0..segment_count) |i| {
+            const end = start + segments.items[i].len;
+            @memcpy(buffer[start..end], segments.items[i]);
+            start = end;
+        }
+
+        return size;
+    }
+
+    pub fn serializeHeader(segments: *const Segments, buffer: []u8) SerializationError!usize {
         const segment_count: u32 = std.math.cast(u32, segments.items.len) orelse
             return SerializationError.InvalidSegmentCount;
 
@@ -1747,6 +1762,7 @@ pub const Serializer = struct {
 
         const header_bytes = 4 * (@as(usize, segment_count) + 1);
         const header_end = std.mem.alignForward(usize, header_bytes, 8);
+        if (header_end > buffer.len) return SerializationError.NoSpaceLeft;
 
         std.mem.writeInt(u32, buffer[0..4], segment_count - 1, .little);
 
@@ -1764,14 +1780,7 @@ pub const Serializer = struct {
             @memset(buffer[header_bytes..header_end], 0);
         }
 
-        var start = header_end;
-        for (0..segment_count) |i| {
-            const end = start + segments.items[i].len;
-            @memcpy(buffer[start..end], segments.items[i]);
-            start = end;
-        }
-
-        return size;
+        return header_end;
     }
 };
 

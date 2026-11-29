@@ -20,12 +20,12 @@ const echo_interface_id: u64 = 0x4b7e2d9a1c6f8035;
 const echo_request = "ping";
 
 /// The bootstrap interface. Method 0 echoes its text parameter back.
-fn echoDispatch(_: ?*anyopaque, method_id: u16, call: *CallContext) anyerror!void {
+fn echoDispatch(_: ?*anyopaque, method_id: u16, call: *CallContext) !void {
     if (method_id != 0) return error.MethodNotFound;
 
     const request = try (try call.params.content()).asText();
-    var results = try call.results.setResults();
-    try results.content().setText(request);
+    var results = try call.results.results();
+    try (try results.content()).text(request);
 }
 
 const BootstrapState = struct {
@@ -86,16 +86,16 @@ fn pump(pipe: *Pipe, client: *ConnectionV2, server: *ConnectionV2) !void {
         try server_transport.flush();
         try client_transport.flush();
 
-        while (try server_transport.receive(testing.allocator)) |frame| {
+        while (try server_transport.receive(testing.allocator)) |segments| {
             // `onMessage` takes ownership of the frame.
-            server.onMessage(frame) catch |err| std.debug.panic("unexpected {}", .{err});
-            testing.allocator.free(frame);
+            server.onMessage(segments) catch |err| std.debug.panic("unexpected {}", .{err});
+            testing.allocator.free(segments.items);
             progressed = true;
         }
 
-        while (try client_transport.receive(testing.allocator)) |frame| {
-            client.onMessage(frame) catch |err| std.debug.panic("unexpected {}", .{err});
-            testing.allocator.free(frame);
+        while (try client_transport.receive(testing.allocator)) |segments| {
+            client.onMessage(segments) catch |err| std.debug.panic("unexpected {}", .{err});
+            testing.allocator.free(segments.items);
             progressed = true;
         }
 
@@ -129,23 +129,35 @@ test "bootstrap then call the echo bootstrap interface" {
     try testing.expect(bootstrap_state.done);
 
     // 2. Build a call aimed at the capability we just received.
-    var message = try capnp.GrowableMessage.init(testing.allocator, 1024);
-    defer message.deinit();
+    //     var store = try capnp.SegmentStore.init(testing.allocator, 1024);
+    //     defer store.deinit();
+    //
+    //     var root = try store.rootStruct(
+    //         rpc.Message.Builder,
+    //         rpc.Message.Reader,
+    //         rpc.Message.builder_trait,
+    //     );
+    // var call = try root.call();
 
-    var root = try message.initRootStruct(rpc.Message.Builder, rpc.Message.builder_trait);
-    var call = try root.setCall();
+    // var target = try call.target();
+    // target.importedCap(bootstrap_state.capability);
 
-    var target = try call.target();
-    target.setImportedCap(bootstrap_state.capability);
+    // call.methodId(0);
+    // call.sendResultsTo().caller();
 
-    call.setMethodId(0);
-    call.sendResultsTo().setCaller();
+    // var params = try call.params();
+    // try (try params.content()).text(echo_request);
 
-    var params = try call.params();
-    try params.content().setText(echo_request);
+    const call = connection.CallD{
+        .interface_id = echo_interface_id,
+        .method_id = 0,
+        .send_results_to = .caller,
+        .target = .{ .imported_cap = bootstrap_state.capability },
+        .fill_params = .void(),
+    };
 
     var call_state = CallState{};
-    _ = try client.makeCall(call.asReader(), &call_state, onCallReturn);
+    _ = try client.makeCall(call, &call_state, onCallReturn);
 
     // 3. Pump until the echo answer comes back.
     try pump(pipe, &client, &server);

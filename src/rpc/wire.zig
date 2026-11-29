@@ -3,34 +3,34 @@ const capnp = @import("capnp");
 const rpc = @import("generated/rpc.zig");
 
 /// Exact framed sizes of the fixed-shape control messages.
-pub const finish_size = capnp.sizeOfStruct(rpc.Message.builder_trait) +
-    capnp.sizeOfStruct(rpc.Finish.builder_trait);
+pub const finish_size = 8 * (1 + capnp.sizeOfStruct(rpc.Message.builder_trait) +
+    capnp.sizeOfStruct(rpc.Finish.builder_trait));
 
-pub const release_size = capnp.sizeOfStruct(rpc.Message.builder_trait) +
-    capnp.sizeOfStruct(rpc.Release.builder_trait);
+pub const release_size = 8 * (1 + capnp.sizeOfStruct(rpc.Message.builder_trait) +
+    capnp.sizeOfStruct(rpc.Release.builder_trait));
 
-pub const bootstrap_size = capnp.sizeOfStruct(rpc.Message.builder_trait) +
-    capnp.sizeOfStruct(rpc.Bootstrap.builder_trait);
+pub const bootstrap_size = 8 * (1 + capnp.sizeOfStruct(rpc.Message.builder_trait) +
+    capnp.sizeOfStruct(rpc.Bootstrap.builder_trait));
 
-pub const disembargo_size = capnp.sizeOfStruct(rpc.Message.builder_trait) +
+pub const disembargo_size = 8 * (1 + capnp.sizeOfStruct(rpc.Message.builder_trait) +
     capnp.sizeOfStruct(rpc.Disembargo.builder_trait) +
-    capnp.sizeOfStruct(rpc.MessageTarget.builder_trait);
+    capnp.sizeOfStruct(rpc.MessageTarget.builder_trait));
 
 pub fn abort_size(text_len: u32) u32 {
-    const static_size = comptime capnp.sizeOfStruct(rpc.Message.builder_trait) +
-        capnp.sizeOfStruct(rpc.Exception.builder_trait);
+    const static_size = 8 * (1 + comptime capnp.sizeOfStruct(rpc.Message.builder_trait) +
+        capnp.sizeOfStruct(rpc.Exception.builder_trait));
     // +1 cause string is null terminated
     // -1 cause struct already includes the list pointer word
-    return static_size + capnp.sizeOfList(capnp.ListBuilder(u8).creator_trait, text_len + 1) - 1;
+    return static_size + 8 * capnp.sizeOfList(capnp.ListBuilder(u8).creator_trait, text_len + 1);
 }
 
 pub fn exception_size(text_len: u32) u32 {
-    const static_size = comptime capnp.sizeOfStruct(rpc.Message.builder_trait) +
+    const static_size = 8 * (1 + comptime capnp.sizeOfStruct(rpc.Message.builder_trait) +
         capnp.sizeOfStruct(rpc.Return.builder_trait) +
-        capnp.sizeOfStruct(rpc.Exception.builder_trait);
+        capnp.sizeOfStruct(rpc.Exception.builder_trait));
     // +1 cause string is null terminated
     // -1 cause struct already includes the list pointer word
-    return static_size + capnp.sizeOfList(capnp.ListBuilder(u8).creator_trait, text_len + 1) - 1;
+    return static_size + 8 * capnp.sizeOfList(capnp.ListBuilder(u8).creator_trait, text_len + 1);
 }
 
 pub fn finishMessage(

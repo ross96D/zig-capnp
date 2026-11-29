@@ -1,43 +1,5 @@
-//! Transport abstraction used by the RPC runtime.
-//!
-//! A transport is a *message pipe*: it moves whole serialized Cap'n Proto
-//! messages between two vats, preserving frame boundaries and ordering. It
-//! knows nothing about the RPC protocol, vat sides, or capabilities; as far as
-//! this interface is concerned a two-party stream is symmetric.
-//!
-//! Nothing here blocks. Callers drive progress with `send`, `receive` and
-//! `flush`, then wait on `interest` -- either by polling the optional `fd` or
-//! by waiting for the optional `Waker` to fire.
-//!
-//! ## Contract
-//!
-//! * Frames are delivered in order, exactly once, never merged or split.
-//! * `send` copies whatever it cannot write immediately, so `parts` is only
-//!   borrowed for the duration of the call. `send` never blocks and never
-//!   calls back into the caller.
-//! * `receive` returns a frame owned by the caller and allocated with the
-//!   allocator passed to it. The bytes include the segment table, so they can
-//!   be handed straight to `capnp.Message.fromOwnedBytes`. `null` means "no
-//!   complete frame is buffered yet"; it never means EOF.
-//! * EOF and fatal errors surface as `error.Closed`, exactly once, from the
-//!   operation that observes them. Every method may return it; it is terminal.
-//! * `interest` is consulted after `receive` has been drained until it returns
-//!   `null`. `.none` means waiting cannot make progress: do not block.
-//! * `shutdown` stops accepting sends, flushes what is queued, then reports
-//!   `error.Closed`. `close` drops buffers immediately. Both are idempotent.
-//! * `setWaker` is optional. A transport without an `fd` must use it to notify
-//!   the event loop. Wakers must be cheap and non-blocking; they may be called
-//!   synchronously from `flush`.
-//! * `fd` is optional and exists only for transports driven by a poll loop.
-//! * Everything is called from one thread unless the transport documents
-//!   otherwise. A transport fed from another thread must synchronize
-//!   internally and use `setWaker`.
-//! * `context` must outlive every copy of the `Transport` value and must never
-//!   point into the `Transport` itself, since transports are copied freely.
-
 const std = @import("std");
-
-const MessageParts = @import("../wire.zig").MessageParts;
+const capnp = @import("capnp");
 
 pub const Transport = struct {
     context: *anyopaque,
@@ -80,11 +42,11 @@ pub const Transport = struct {
         /// FIFO. Never blocks, never calls back into the transport's owner.
         /// Buffered bytes are copied; `parts` is borrowed for the call only.
         /// Any error is terminal for the connection.
-        send: *const fn (context: *anyopaque, segments: []const []align(8) const u8) Error!void,
+        send: *const fn (context: *anyopaque, segments: capnp.Segments) Error!void,
 
         /// Next complete frame, or null if one isn't fully buffered yet.
         /// Returned bytes are owned by the caller and freed with `allocator`.
-        receive: *const fn (context: *anyopaque, allocator: std.mem.Allocator) Error!?[]u8,
+        receive: *const fn (context: *anyopaque, allocator: std.mem.Allocator) Error!?capnp.Segments,
 
         /// Try to push queued bytes to the peer.
         flush: *const fn (context: *anyopaque) Error!void,
@@ -109,11 +71,11 @@ pub const Transport = struct {
         close: *const fn (context: *anyopaque) void,
     };
 
-    pub fn send(self: Transport, segments: []const []align(8) const u8) Error!void {
+    pub fn send(self: Transport, segments: capnp.Segments) Error!void {
         return self.vtable.send(self.context, segments);
     }
 
-    pub fn receive(self: Transport, allocator: std.mem.Allocator) Error!?[]u8 {
+    pub fn receive(self: Transport, allocator: std.mem.Allocator) Error!?capnp.Segments {
         return self.vtable.receive(self.context, allocator);
     }
 
@@ -249,7 +211,8 @@ pub const testing = struct {
             return @ptrCast(@alignCast(context));
         }
 
-        fn send(context: *anyopaque, parts: MessageParts) Transport.Error!void {
+        fn send(context: *anyopaque, segments: capnp.Segments) Transport.Error!void {
+            // capnp.Serializer.serialize(segments: *const Segments, buffer: []u8)
             const s = state(context);
             const self = s.pipe;
             const index = s.index;
@@ -257,17 +220,20 @@ pub const testing = struct {
             // A peer that closed before us will never read these bytes.
             if (self.closed[index] or self.eof_in[index]) return error.Closed;
 
-            const total = parts.serializedSize() catch return error.MessageTooLarge;
+            const total = segments.serializedSize();
             if (total > self.options.max_message_bytes) return error.MessageTooLarge;
 
+            var buffer: [526]u8 = undefined;
+            const n = capnp.Serializer.serializeHeader(&segments, &buffer) catch @panic("unreachable");
+
             const queue = &self.pending[index];
-            try queue.appendSlice(self.allocator, parts.header);
-            for (parts.segments) |segment| {
-                try queue.appendSlice(self.allocator, segment);
+            try queue.appendSlice(self.allocator, buffer[0..n]);
+            for (segments.items) |item| {
+                try queue.appendSlice(self.allocator, item);
             }
         }
 
-        fn receive(context: *anyopaque, allocator: std.mem.Allocator) Transport.Error!?[]u8 {
+        fn receive(context: *anyopaque, allocator: std.mem.Allocator) Transport.Error!?capnp.Segments {
             const s = state(context);
             const self = s.pipe;
             const index = s.index;

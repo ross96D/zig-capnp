@@ -124,18 +124,28 @@ pub const ConnectionV2 = struct {
         context: ?*anyopaque,
         on_return: fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
     ) !QuestionId {
-        // This MessageBuilder should allocate the bytes segments in the stack
-        var message = try capnp.GrowableMessage.init(self.allocator, message_initial_segment_bytes);
-        defer message.deinit();
+        const buffer_size = wire.bootstrap_size + capnp.SegmentStore.single_segment_additional_data;
+        var buffer: [buffer_size]u8 = undefined;
+        var stack_allocator = std.heap.FixedBufferAllocator.init(&buffer);
+
+        var store = capnp.SegmentStore.init(
+            stack_allocator.allocator(),
+            wire.bootstrap_size,
+        ) catch |err| unreachable_err(err);
 
         const question = try self.newQuestion(context, on_return);
         errdefer _ = self.questions.remove(question.id);
 
-        var root = try message.initRootStruct(rpc.Message.Builder, rpc.Message.builder_trait);
-        var bootstrap_message = try root.setBootstrap();
-        bootstrap_message.setQuestionId(question.id);
+        var root = store.rootStruct(
+            rpc.Message.Builder,
+            rpc.Message.Reader,
+            rpc.Message.builder_trait,
+        ) catch |err| unreachable_err(err);
 
-        try self.send(&message.builder);
+        var bootstrap_message = root.bootstrap() catch |err| unreachable_err(err);
+        bootstrap_message.questionId(question.id);
+
+        try self.send(store.asSegements());
 
         return question.id;
     }
@@ -151,31 +161,33 @@ pub const ConnectionV2 = struct {
 
     pub fn makeCall(
         self: *ConnectionV2,
-        call_reader: rpc.Call.Reader,
+        calld: CallD,
         context: ?*anyopaque,
         on_return: fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
     ) !QuestionId {
-        // Maybe capnp.MessageBuilder should be pooled
-        var message = try capnp.GrowableMessage.init(self.allocator, message_initial_segment_bytes);
-        defer message.deinit();
+        var store = try capnp.SegmentStore.init(self.allocator, message_initial_segment_bytes);
+        defer store.deinit();
 
         const question = try self.newQuestion(context, on_return);
         errdefer _ = self.questions.remove(question.id);
 
-        var root = try message.initRootStruct(rpc.Message.Builder, rpc.Message.builder_trait);
-        var call = try root.setCall();
-        call.copyFrom(call_reader);
-        call.setQuestionId(question.id);
-        call.setAllowThirdPartyTailCall(false);
+        var root = try store.rootStruct(
+            rpc.Message.Builder,
+            rpc.Message.Reader,
+            rpc.Message.builder_trait,
+        );
+        var call = try root.call();
+        call.questionId(question.id);
+        calld.copyTo(&call);
 
-        try self.send(&message.builder);
+        try self.send(store.asSegements());
 
         return question.id;
     }
 
     /// Send a message without flattening it into a single allocation.
-    pub fn send(self: *ConnectionV2, segments: *const capnp.Segments) !void {
-        self.transport.send(segments.items) catch |err| {
+    pub fn send(self: *ConnectionV2, segments: capnp.Segments) !void {
+        self.transport.send(segments) catch |err| {
             // TODO: A failed write means the transport can no longer make progress.
             // Deinitialize connection.
             return err;
@@ -197,8 +209,7 @@ pub const ConnectionV2 = struct {
         return question;
     }
 
-    pub fn onMessage(self: *ConnectionV2, byte_segments: []const []align(8) const u8) !void {
-        var segments = capnp.Segments{ .items = byte_segments };
+    pub fn onMessage(self: *ConnectionV2, segments: capnp.Segments) !void {
         const message = try segments.rootStruct(rpc.Message.Reader, rpc.Message.reader_trait);
 
         std.log.scoped(.capnp_rpc).debug("{s}: on message which {}", .{ self.log_ctx, message.which() });
@@ -250,7 +261,7 @@ pub const ConnectionV2 = struct {
                 try cap_table.init(1);
                 cap_table.set(0).senderHosted(self.bootstrap_cap_id);
 
-                self.send(&response_store.asSegements()) catch |err| std.debug.panic("TODO {}", .{err});
+                self.send(response_store.asSegements()) catch |err| std.debug.panic("TODO {}", .{err});
             },
             .call => {
                 const call = (try message.call()).?;
@@ -266,11 +277,11 @@ pub const ConnectionV2 = struct {
                     question.on_return(question.context, &returns);
                     _ = self.questions.remove(question.id);
 
-                    const buffer_size = capnp.SegmentStore.single_segment_additional_data + wire.finish_size * 8;
+                    const buffer_size = capnp.SegmentStore.single_segment_additional_data + wire.finish_size;
                     var buffer: [buffer_size]u8 = undefined;
                     var fixed = std.heap.FixedBufferAllocator.init(&buffer);
                     const finish_message = wire.finishMessage(&fixed, question.id, true);
-                    try self.send(&finish_message);
+                    try self.send(finish_message);
                 } else {
                     std.log.scoped(.capnp_rpc).debug("{s}: return question id {} but question was not found", .{ self.log_ctx, anwser_id });
                 }
@@ -399,7 +410,7 @@ pub const ConnectionV2 = struct {
         switch (results.which()) {
             .results => {
                 answer.dispatch_pending(self);
-                self.send(&response.asSegements()) catch @panic("TODO");
+                self.send(response.asSegements()) catch @panic("TODO");
             },
             else => @panic("TODO"),
         }
@@ -660,6 +671,91 @@ inline fn unreachable_err(err: anyerror) noreturn {
     std.debug.panicExtra(@returnAddress(), "unreachable {}", .{err});
 }
 
+// ---------------------------- Types ---------------------------------
+
+pub const CallD = struct {
+    pub const PromisedAnswer = struct {
+        question_id: QuestionId,
+        transforms: []Op,
+    };
+
+    pub const MessageTargetD = union(enum) {
+        imported_cap: ImportId,
+        promised_answer: PromisedAnswer,
+    };
+
+    pub const FillParams = struct {
+        context: ?*anyopaque,
+        cb: *const fn (?*anyopaque, *rpc.Payload.Builder) void,
+
+        pub fn @"void"() FillParams {
+            return .{
+                .context = null,
+                .cb = (struct {
+                    fn empty(_: ?*anyopaque, _: *rpc.Payload.Builder) void {}
+                }).empty,
+            };
+        }
+    };
+
+    interface_id: u64,
+    method_id: u16,
+
+    /// Indicates whether or not the receiver is allowed to send a `Return` containing
+    /// `acceptFromThirdParty`.  Level 3 implementations should set this true.  Otherwise, the callee
+    /// will have to proxy the return in the case of a tail call to a third-party vat.
+    allow_third_party_call: bool = false,
+
+    /// If true, the sender promises that it won't make any promise-pipelined calls on the results of
+    /// this call. If it breaks this promise, the receiver may throw an arbitrary error from such
+    /// calls.
+    ///
+    /// The receiver may use this as an optimization, by skipping the bookkeeping needed for pipelining
+    /// when no pipelined calls are expected. The sender typically sets this to false when the method's
+    /// schema does not specify any return capabilities.
+    no_promise_pipelining: bool = false,
+
+    /// If true, the sender only plans to use this call to make pipelined calls. The receiver need not
+    /// send a `Return` message (but is still allowed to do so).
+    ///
+    /// Since the sender does not know whether a `Return` will be sent, it must release all state
+    /// related to the call when it sends `Finish`. However, in the case that the callee does not
+    /// recognize this hint and chooses to send a `Return`, then technically the caller is not allowed
+    /// to reuse the question ID until it receives said `Return`. This creates a conundrum: How does
+    /// the caller decide when it's OK to reuse the ID? To sidestep the problem, the C++ implementation
+    /// uses high-numbered IDs (with the high-order bit set) for such calls, and cycles through the
+    /// IDs in order. If all 2^31 IDs in this space are used without ever seeing a `Return`, then the
+    /// implementation assumes that the other end is in fact honoring the hint, and the ID counter is
+    /// allowed to loop around. If a `Return` is ever seen when `onlyPromisePipeline` was set, then
+    /// the implementation stops using this hint.
+    only_promise_pipeline: bool = false,
+
+    /// Where should the return message be sent?
+    send_results_to: rpc.Call.sendResultsTo.Tag,
+
+    /// The call parameters.  `params.content` is a struct whose fields correspond to the parameters of
+    /// the method.
+    fill_params: FillParams,
+
+    target: MessageTargetD,
+
+    pub fn copyTo(self: *const CallD, call: *rpc.Call.Builder) void {
+        call.interfaceId(self.interface_id);
+        call.methodId(self.method_id);
+        call.allowThirdPartyTailCall(self.allow_third_party_call);
+        call.noPromisePipelining(self.no_promise_pipelining);
+        call.onlyPromisePipeline(self.only_promise_pipeline);
+        switch (self.send_results_to) {
+            .caller => call.sendResultsTo().caller(),
+            .yourself => call.sendResultsTo().yourself(),
+            .thirdParty => @panic("TODO"),
+            else => unreachable,
+        }
+        var params = call.params() catch |err| unreachable_err(err);
+        self.fill_params.cb(self.fill_params.context, &params);
+    }
+};
+
 test "compiles" {
     std.testing.refAllDecls(@This());
     std.testing.refAllDecls(ConnectionV2);
@@ -670,4 +766,8 @@ test "compiles" {
     std.testing.refAllDecls(ExportedCapability);
     std.testing.refAllDecls(ImportedCapability);
     std.testing.refAllDecls(LocalCapability);
+}
+
+test {
+    _ = @import("tests/connection_v2.zig");
 }
