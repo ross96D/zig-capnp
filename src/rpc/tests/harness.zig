@@ -67,14 +67,23 @@ pub const Pair = struct {
     // Message movement
     // ------------------------------------------------------------------
 
-    /// Flush `side`'s outbox and deliver every complete frame to the peer.
-    pub fn deliverToServer(self: *Pair) !usize {
+    pub fn flushServer(self: *Pair) !void {
+        try self.pipe.endpoint(.a).flush();
+    }
+
+    pub fn flushClient(self: *Pair) !void {
         try self.pipe.endpoint(.b).flush();
+    }
+
+    /// Flush the client's outbox and deliver every complete frame to the server.
+    pub fn deliverToServer(self: *Pair) !usize {
+        try self.flushClient();
         return self.receiveAll(.a, &self.server);
     }
 
+    /// Flush the server's outbox and deliver every complete frame to the client.
     pub fn deliverToClient(self: *Pair) !usize {
-        try self.pipe.endpoint(.a).flush();
+        try self.flushServer();
         return self.receiveAll(.b, &self.client);
     }
 
@@ -93,8 +102,8 @@ pub const Pair = struct {
     pub fn pump(self: *Pair) !void {
         var rounds: usize = 0;
         while (rounds < 64) : (rounds += 1) {
-            try self.pipe.endpoint(.a).flush();
-            try self.pipe.endpoint(.b).flush();
+            try self.flushServer();
+            try self.flushClient();
 
             var progressed = false;
             if (try self.receiveAll(.a, &self.server) != 0) progressed = true;
@@ -212,6 +221,20 @@ pub const Outcome = struct {
 
     pub fn cap(self: *const Outcome, index: usize) CapDesc {
         return self.caps[index];
+    }
+
+    pub fn expectCap(self: *const Outcome, index: usize, tag: rpc.CapDescriptor.Tag, id: u32) !void {
+        const descriptor = self.cap(index);
+        try std.testing.expectEqual(tag, descriptor.tag);
+        try std.testing.expectEqual(id, descriptor.id);
+    }
+
+    pub fn expectSenderHosted(self: *const Outcome, index: usize, id: u32) !void {
+        try self.expectCap(index, .senderHosted, id);
+    }
+
+    pub fn expectReceiverHosted(self: *const Outcome, index: usize, id: u32) !void {
+        try self.expectCap(index, .receiverHosted, id);
     }
 };
 

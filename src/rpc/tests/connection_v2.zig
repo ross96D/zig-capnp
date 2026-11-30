@@ -6,33 +6,11 @@ const std = @import("std");
 const rpc = @import("../generated/rpc.zig");
 const connection = @import("../connection_v2.zig");
 const h = @import("harness.zig");
+const fixtures = @import("fixtures.zig");
 
 const testing = std.testing;
 
 const echo_request = "ping";
-
-const ReturnCapState = struct {
-    result_export: u32 = 0,
-};
-
-/// Echoes the text parameter and advertises a fresh capability in the result
-/// cap table. `Finish(releaseResultCaps)` must release that capability.
-fn returnCapabilityDispatch(context: ?*anyopaque, method_id: u16, call: *h.Call) !void {
-    if (method_id != 0) return error.MethodNotFound;
-
-    const state: *ReturnCapState = @ptrCast(@alignCast(context.?));
-    state.result_export = try call.replyTextWithCap(try call.text(), h.echo2.capability());
-}
-
-/// Returns the caller's capability unchanged. The callee knows it only as an
-/// import, so the result is encoded as `receiverHosted`.
-fn returnCallerCapDispatch(_: ?*anyopaque, method_id: u16, call: *h.Call) !void {
-    if (method_id != 0) return error.MethodNotFound;
-
-    const caller = try call.paramCap(0);
-    if (caller.tag != .senderHosted) return error.ExpectedSenderHosted;
-    try call.replyReceiverHosted(caller.id);
-}
 
 const SendOwnCapState = struct {
     export_id: u32 = 0,
@@ -90,12 +68,8 @@ test "finish with releaseResultCaps releases result exports" {
     const pair = try h.Pair.init(testing.allocator);
     defer pair.deinit();
 
-    var cap_state = ReturnCapState{};
-    var provider = h.Interface{
-        .id = h.echo_id,
-        .dispatch = returnCapabilityDispatch,
-        .context = &cap_state,
-    };
+    var provider = fixtures.Provider{};
+    provider.init();
     try pair.server.setBootstrap(provider.capability());
     const target = pair.server.bootstrap_cap_id;
 
@@ -106,12 +80,13 @@ test "finish with releaseResultCaps releases result exports" {
             .transforms = &.{},
         } },
         .interface_id = h.echo_id,
+        .method_id = 3,
     }, "release me");
 
     // 1. Deliver the Call. Producing the answer exports the result capability
     //    and writes it into the Return's cap table.
     _ = try pair.deliverToServer();
-    const result_export = cap_state.result_export;
+    const result_export = provider.result_export;
     try testing.expect(result_export != 0);
     try testing.expect(pair.server.exports.contains(result_export));
 
@@ -135,10 +110,8 @@ test "pipelined call on a receiverHosted result is bounced to its owner" {
     const pair = try h.Pair.init(testing.allocator);
     defer pair.deinit();
 
-    var provider = h.Interface{
-        .id = h.echo_id,
-        .dispatch = returnCallerCapDispatch,
-    };
+    var provider = fixtures.Provider{};
+    provider.init();
     try pair.server.setBootstrap(provider.capability());
     const bootstrap = try pair.bootstrap();
 
@@ -148,6 +121,7 @@ test "pipelined call on a receiverHosted result is bounced to its owner" {
     const provider_call = try pair.callWithParams(.{
         .target = .{ .imported_cap = bootstrap.cap },
         .interface_id = h.echo_id,
+        .method_id = 1,
     }, &own_cap, sendOwnCap);
     try testing.expect(pair.client.exports.contains(own_cap.export_id));
 
@@ -164,8 +138,6 @@ test "pipelined call on a receiverHosted result is bounced to its owner" {
     try pair.pump();
 
     try testing.expect(provider_call.done);
-    const cap = provider_call.cap(0);
-    try testing.expectEqual(rpc.CapDescriptor.Tag.receiverHosted, cap.tag);
-    try testing.expectEqual(own_cap.export_id, cap.id);
+    try provider_call.expectReceiverHosted(0, own_cap.export_id);
     try pipelined.expectText("pipelined");
 }
