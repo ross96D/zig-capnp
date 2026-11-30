@@ -826,7 +826,7 @@ pub const AnyPointerBuilder = struct {
                         other_elements_ctx.offset_words += 1;
                     }
                 } else {
-                    const other_data_bytes = try other_resolved.context.readData(@as(u32, size_in_bytes) * 8);
+                    const other_data_bytes = try other_resolved.context.readData(@as(u32, size_in_bytes));
                     _ = content_ctx.memcpy(other_data_bytes);
 
                     if (ls.element_size == 7) {
