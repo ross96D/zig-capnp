@@ -17,6 +17,7 @@ const Pipe = transport.testing.Pipe;
 const testing = std.testing;
 
 const echo_interface_id: u64 = 0x4b7e2d9a1c6f8035;
+const echo_interface_id_2: u64 = 0x4b7e2d9a1c6f8035 - 1;
 const echo_request = "ping";
 
 /// The bootstrap interface. Method 0 echoes its text parameter back.
@@ -85,12 +86,9 @@ fn returnCapabilityDispatch(context: ?*anyopaque, method_id: u16, call: *CallCon
     const state: *ReturnCapState = @ptrCast(@alignCast(context.?));
     const request = try (try call.params.content()).asText();
 
-    // The descriptor written below creates the export's only wire reference.
-    // No local handle is kept, so `Finish(releaseResultCaps = true)` must
-    // destroy it.
-    state.result_export = try call.context.createLocalCap(.{
+    state.result_export = try call.context.getLocalCap(.{
         .context = null,
-        .interface_id = echo_interface_id,
+        .interface_id = echo_interface_id_2,
         .dispatch = echoDispatch,
     });
 
@@ -222,14 +220,14 @@ test "call on a bootstrap promise" {
     });
 
     var bootstrap_state = BootstrapState{};
-    const provider = try client.bootstrap(&bootstrap_state, onBootstrapReturn);
+    const provider_id = try client.bootstrap(&bootstrap_state, onBootstrapReturn);
 
     const call = connection.CallD{
         .interface_id = echo_interface_id,
         .method_id = 0,
         .send_results_to = .caller,
         .target = .{ .promised_answer = .{
-            .question_id = provider.id,
+            .question_id = provider_id,
             .transforms = &.{},
         } },
         .fill_params = .{
@@ -277,11 +275,19 @@ test "finish with releaseResultCaps releases result exports" {
     });
     const target = server.bootstrap_cap_id;
 
+    var bootstrap_state = BootstrapState{};
+    const question_id = try client.bootstrap(&bootstrap_state, onBootstrapReturn);
+
     const call = connection.CallD{
         .interface_id = echo_interface_id,
         .method_id = 0,
         .send_results_to = .caller,
-        .target = .{ .imported_cap = target },
+        .target = .{
+            .promised_answer = .{
+                .question_id = question_id,
+                .transforms = &.{},
+            },
+        },
         .fill_params = .{
             .context = null,
             .cb = struct {

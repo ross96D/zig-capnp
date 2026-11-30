@@ -720,7 +720,6 @@ pub fn CompositeListBuilder(T: type, ReaderT: type, trait: BuilderCreatorTrait(T
         }
 
         pub fn asReader(self: *const Self) CompositeListReader(ReaderT, trait.reader_trait) {
-            std.debug.assert(!self.isNull());
             return .{
                 .context = self.content().asReader(),
                 .length = self.length,

@@ -41,7 +41,7 @@ pub fn SlotMap(comptime T: type) type {
         /// One item produced by `iterator`.
         pub const Entry = struct {
             id: Id,
-            value: *const T,
+            value: *T,
         };
 
         items: std.ArrayListUnmanaged(Slot) = .empty,
@@ -227,7 +227,7 @@ pub fn SlotMap(comptime T: type) type {
         }
 
         pub const Iterator = struct {
-            slots: []const Slot,
+            slots: []Slot,
             index: u32 = 0,
 
             /// Yields live entries.  Removing or tombstoning the entry just

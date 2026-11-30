@@ -123,7 +123,7 @@ pub const ConnectionV2 = struct {
         self: *ConnectionV2,
         context: ?*anyopaque,
         on_return: fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
-    ) !*Question {
+    ) !QuestionId {
         const buffer_size = wire.bootstrap_size + capnp.SegmentStore.single_segment_additional_data;
         var buffer: [buffer_size]u8 = undefined;
         var stack_allocator = std.heap.FixedBufferAllocator.init(&buffer);
@@ -147,7 +147,7 @@ pub const ConnectionV2 = struct {
 
         try self.send(store.asSegements());
 
-        return question;
+        return question.id;
     }
 
     // pub fn beginCall(self: *ConnectionV2, interface_id: u64, method_id: u16) *Question {}
@@ -179,6 +179,9 @@ pub const ConnectionV2 = struct {
         var call = try root.call();
         call.questionId(question.id);
         calld.copyTo(self, &call);
+
+        const params = call.params() catch unreachable;
+        self.refExportFromPayload(question.id, params.asReader(), true);
 
         try self.send(store.asSegements());
 
@@ -310,7 +313,7 @@ pub const ConnectionV2 = struct {
                 if (self.questions.get(anwser_id)) |question| {
                     std.log.scoped(.capnp_rpc).debug("{s}: return on existing question id {}", .{ self.log_ctx, anwser_id });
                     question.on_return(question.context, &returns);
-                    _ = self.questions.remove(question.id);
+                    question.deinit(self);
 
                     const buffer_size = capnp.SegmentStore.single_segment_additional_data + wire.finish_size;
                     var buffer: [buffer_size]u8 = undefined;
@@ -333,7 +336,9 @@ pub const ConnectionV2 = struct {
                 const answer = self.answers.getPtr(answer_id) orelse break :blk;
                 answer.dispatchPending(self);
                 if (finish.releaseResultCaps()) {
-                    std.log.scoped(.capnp_rpc).warn("TODO: releaseResultCaps", .{});
+                    for (answer.internal_reference_capabilities.items) |cap_id| {
+                        self.unrefExport(cap_id, 1);
+                    }
                 }
                 answer.deinit(self.allocator);
                 _ = self.answers.remove(answer_id);
@@ -455,6 +460,7 @@ pub const ConnectionV2 = struct {
         local.dispatch(local.context, method_id, &call_context) catch {
             @panic("TODO: send exception");
         };
+        response.reference_capabilities(self, answer.id) catch @panic("TODO");
 
         switch (returns.which()) {
             .results => self.completeAnswer(answer, response.segments()) catch |err| std.debug.panic("TODO {}", .{err}),
@@ -490,6 +496,57 @@ pub const ConnectionV2 = struct {
             @panic("BUG: pending answer released but pending call is alive");
 
         self.dispatchCapDescriptor(pending_call.apply_transform(&payload), answer);
+    }
+
+    pub fn refExportFromPayload(
+        self: *ConnectionV2,
+        qoa_idx: u32,
+        payload: rpc.Payload.Reader,
+        is_question: bool,
+    ) void {
+        const cap_table = payload.capTable() catch |err| unreachable_err(err);
+
+        const internal_reference_capabilities = if (is_question) blk: {
+            var a = self.questions.get(qoa_idx).?;
+            break :blk &a.internal_reference_capabilities;
+        } else blk: {
+            var a = self.answers.getPtr(qoa_idx).?;
+            break :blk &a.internal_reference_capabilities;
+        };
+
+        for (0..cap_table.length) |i| {
+            const cap_desc = cap_table.get(@intCast(i));
+            switch (cap_desc.which()) {
+                .none => {},
+                .senderHosted => {
+                    const cap_idx = cap_desc.senderHosted().?;
+                    if (self.exports.get(cap_idx)) |expo| {
+                        expo.ref_count += 1;
+                        std.log.scoped(.capnp_rcp).debug("{s}: reference export {} by {s} id {}", .{
+                            self.log_ctx,
+                            expo.id,
+                            if (is_question) "question" else "answer",
+                            qoa_idx,
+                        });
+                        internal_reference_capabilities.append(self.allocator, cap_idx) catch @panic("TODO");
+                    }
+                },
+                .senderPromise => @panic("TODO"),
+                .receiverHosted => @panic("TODO"),
+                .receiverAnswer => @panic("TODO"),
+                .thirdPartyHosted => @panic("TODO"),
+                else => @panic("capability type not defined"),
+            }
+        }
+    }
+
+    fn unrefExport(self: *ConnectionV2, export_id: u32, count: u32) void {
+        if (self.exports.get(export_id)) |expo| {
+            expo.ref_count -= count;
+            if (expo.ref_count <= 0) {
+                _ = self.exports.remove(export_id);
+            }
+        }
     }
 };
 
@@ -531,15 +588,31 @@ const ReturnMessage = struct {
     fn segments(self: *const ReturnMessage) capnp.Segments {
         return self.store.asSegements();
     }
+
+    fn reference_capabilities(self: *const ReturnMessage, conn: *ConnectionV2, answer_id: AnswerId) !void {
+        var root = try self.store.asSegements().rootStruct(rpc.Message.Reader, rpc.Message.reader_trait);
+        const returns = (try root.@"return"()).?;
+        const results = try returns.results();
+        if (results) |res| {
+            conn.refExportFromPayload(answer_id, res, false);
+        }
+    }
 };
 
 pub const ConnectionContext = struct {
     conn: *ConnectionV2,
 
-    pub fn createLocalCap(self: ConnectionContext, cap: LocalCapability) !u32 {
+    pub fn getLocalCap(self: ConnectionContext, capability: LocalCapability) !u32 {
+        // TODO 1: avoid O(n) lookup for exisiting capability
+        var iter = self.conn.exports.iterator();
+        while (iter.next()) |entry| {
+            if (entry.value.local.interface_id == capability.interface_id) {
+                return entry.id;
+            }
+        }
         const id = try self.conn.exports.add(self.conn.allocator, .{
             .id = 0,
-            .local = cap,
+            .local = capability,
             .ref_count = 0,
         });
         self.conn.exports.get(id).?.id = id;
@@ -602,6 +675,16 @@ pub const Question = struct {
     id: QuestionId,
     context: ?*anyopaque,
     on_return: *const fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
+
+    internal_reference_capabilities: std.ArrayList(u32) = .empty,
+
+    fn deinit(self: *Question, conn: *ConnectionV2) void {
+        for (self.internal_reference_capabilities.items) |cap_idx| {
+            conn.unrefExport(cap_idx, 1);
+        }
+        self.internal_reference_capabilities.deinit(conn.allocator);
+        _ = conn.questions.remove(self.id);
+    }
 };
 
 pub const PendingQuestion = struct {
@@ -621,11 +704,14 @@ pub const Answer = struct {
     // bytes that decode into a rpc.Message from the return message
     return_segments: capnp.Segments = .{ .items = &_empty_byte_slice },
 
+    internal_reference_capabilities: std.ArrayList(u32) = .empty,
+
     fn zero_init(self: *Answer) void {
         self.id = 0;
         self.pending_calls = .{};
         self.call_segments = capnp.Segments{ .items = &_empty_byte_slice };
         self.return_segments = capnp.Segments{ .items = &_empty_byte_slice };
+        self.internal_reference_capabilities = .empty;
     }
 
     fn deinit(self: *Answer, allocator: std.mem.Allocator) void {
@@ -641,6 +727,7 @@ pub const Answer = struct {
             }
             allocator.free(self.return_segments.items);
         }
+        self.internal_reference_capabilities.deinit(allocator);
     }
 
     fn dispatchPending(self: *Answer, conn: *ConnectionV2) void {
