@@ -325,3 +325,119 @@ test "finish with releaseResultCaps releases result exports" {
     // The called capability is a separate export and must survive.
     try testing.expect(server.exports.contains(target));
 }
+
+const DoneState = struct {
+    done: bool = false,
+};
+
+fn onDoneReturn(context: ?*anyopaque, _: *const rpc.Return.Reader) void {
+    const state: *DoneState = @ptrCast(@alignCast(context.?));
+    state.done = true;
+}
+
+/// Returns the caller's capability unchanged. The callee only knows that
+/// capability as an import, so the Return's cap table encodes it as
+/// `receiverHosted`.
+fn returnCallerCapDispatch(_: ?*anyopaque, method_id: u16, call: *CallContext) !void {
+    if (method_id != 0) return error.MethodNotFound;
+
+    const params_cap_table = try call.params.capTable();
+    if (params_cap_table.length != 1) return error.MissingCapability;
+    const caller_export = params_cap_table.get(0).senderHosted() orelse
+        return error.ExpectedSenderHosted;
+
+    var results = try call.results.results();
+    (try results.content()).capability(0);
+
+    var cap_table = try results.capTable();
+    try cap_table.init(1);
+    cap_table.set(0).receiverHosted(caller_export);
+}
+
+const SendOwnCapState = struct {
+    export_id: u32 = 0,
+};
+
+/// Exports a local capability and writes it to the outgoing params cap table.
+fn sendOwnCap(context: ?*anyopaque, conn: connection.ConnectionContext, payload: *rpc.Payload.Builder) void {
+    const state: *SendOwnCapState = @ptrCast(@alignCast(context.?));
+    state.export_id = conn.getLocalCap(.{
+        .context = null,
+        .interface_id = echo_interface_id_2,
+        .dispatch = echoDispatch,
+    }) catch unreachable;
+
+    (payload.content() catch unreachable).capability(0);
+
+    var cap_table = payload.capTable() catch unreachable;
+    cap_table.init(1) catch unreachable;
+    cap_table.set(0).senderHosted(state.export_id);
+}
+
+test "pipelined call on a receiverHosted result is bounced to its owner" {
+    const pipe = try Pipe.init(testing.allocator, .{});
+    defer pipe.deinit();
+
+    var server = ConnectionV2.init(testing.allocator, pipe.endpoint(.a), "server");
+    defer server.destroy();
+
+    var client = ConnectionV2.init(testing.allocator, pipe.endpoint(.b), "client");
+    defer client.destroy();
+
+    try server.setBootstrap(.{
+        .context = null,
+        .interface_id = echo_interface_id,
+        .dispatch = returnCallerCapDispatch,
+    });
+
+    // The client learns the server's bootstrap capability.
+    var bootstrap_state = BootstrapState{};
+    _ = try client.bootstrap(&bootstrap_state, onBootstrapReturn);
+    try pump(pipe, &client, &server);
+    try testing.expect(bootstrap_state.done);
+
+    // The client sends its own capability as a parameter and the server returns
+    // it unchanged. The server only knows that capability as an import, so the
+    // Return encodes it as `receiverHosted(client_export)`. Building that
+    // Return goes through `refExportFromPayload(..., is_question = false)`.
+    var own_cap = SendOwnCapState{};
+    var provider_result = DoneState{};
+    const provider_call = connection.CallD{
+        .interface_id = echo_interface_id,
+        .method_id = 0,
+        .send_results_to = .caller,
+        .target = .{ .imported_cap = bootstrap_state.capability },
+        .fill_params = .{ .context = &own_cap, .cb = sendOwnCap },
+    };
+    const provider_question = try client.makeCall(provider_call, &provider_result, onDoneReturn);
+    try testing.expect(client.exports.contains(own_cap.export_id));
+
+    // Pipeline a call on the not-yet-returned result. When the server receives
+    // it, `dispatchCapDescriptor` sees the `receiverHosted` descriptor and must
+    // bounce the call back to the client that owns the capability.
+    var pipelined_result = CallState{};
+    const pipelined_call = connection.CallD{
+        .interface_id = echo_interface_id_2,
+        .method_id = 0,
+        .send_results_to = .caller,
+        .target = .{ .promised_answer = .{
+            .question_id = provider_question.id,
+            .transforms = &.{},
+        } },
+        .fill_params = .{
+            .context = null,
+            .cb = struct {
+                fn cb(_: ?*anyopaque, _: connection.ConnectionContext, payload: *rpc.Payload.Builder) void {
+                    (payload.content() catch unreachable).text("pipelined") catch unreachable;
+                }
+            }.cb,
+        },
+    };
+    _ = try client.makeCall(pipelined_call, &pipelined_result, onCallReturn);
+
+    try pump(pipe, &client, &server);
+
+    try testing.expect(provider_result.done);
+    try testing.expect(pipelined_result.done);
+    try testing.expectEqualStrings("pipelined", pipelined_result.text());
+}

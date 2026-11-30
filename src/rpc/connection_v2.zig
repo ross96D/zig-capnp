@@ -229,8 +229,40 @@ pub const ConnectionV2 = struct {
             // the author of the answer is the current vat
             // so this capability is in our exports
             .senderHosted => self.dispatchExportedCap(descriptor.senderHosted().?, answer),
+            // The capability is hosted by the peer, so the call must travel
+            // back to it. Forward it as a tail call so the results are produced
+            // in the caller's vat and never pass back through us.
             .receiverHosted => {
-                std.log.scoped(.capnp_rpc).warn("{s}: TODO dispatchCapDescriptor handle reciverHosted", .{self.log_ctx});
+                const import_id = descriptor.receiverHosted().?;
+
+                const msg = answer.call_segments.rootStruct(
+                    rpc.Message.Reader,
+                    rpc.Message.reader_trait,
+                ) catch |err| unreachable_err(err);
+                const original = (msg.call() catch |err| unreachable_err(err)).?;
+                const params = original.params() catch |err| unreachable_err(err);
+
+                var params_ctx = BounceParams{ .params = params };
+                const bounce_question = self.makeCall(.{
+                    .interface_id = original.interfaceId(),
+                    .method_id = original.methodId(),
+                    .send_results_to = .yourself,
+                    .target = .{ .imported_cap = import_id },
+                    .fill_params = .{ .context = &params_ctx, .cb = bounceParamsCb },
+                }, null, onBouncedReturn) catch @panic("TODO");
+
+                // Answer the original pipelined call immediately. The forwarded
+                // call's results are produced in the caller's vat and linked back
+                // through `takeFromOtherQuestion`, so they never pass through us.
+                var response = ReturnMessage.init(
+                    self.allocator,
+                    message_initial_segment_bytes,
+                    answer.id,
+                ) catch |err| unreachable_err(err);
+                defer response.deinit();
+                var returns = response.returnBuilder() catch |err| unreachable_err(err);
+                returns.takeFromOtherQuestion(bounce_question.id);
+                self.completeAnswer(answer, response.segments()) catch |err| unreachable_err(err);
             },
             else => @panic("TODO"),
         }
@@ -313,10 +345,26 @@ pub const ConnectionV2 = struct {
                 const returns = (try message.@"return"()).?;
                 const anwser_id = returns.answerId();
 
+                // A tail call's results live in a local answer named by
+                // `takeFromOtherQuestion`; hand those to the waiting callback.
+                var other_return: rpc.Return.Reader = undefined;
+                var effective: *const rpc.Return.Reader = &returns;
+                if (returns.takeFromOtherQuestion()) |other_id| {
+                    const other = self.answers.getPtr(other_id) orelse
+                        @panic("BUG: takeFromOtherQuestion names a missing answer");
+                    std.debug.assert(other.return_segments.items.len > 0);
+                    const other_msg = other.return_segments.rootStruct(
+                        rpc.Message.Reader,
+                        rpc.Message.reader_trait,
+                    ) catch |err| unreachable_err(err);
+                    other_return = (other_msg.@"return"() catch |err| unreachable_err(err)).?;
+                    effective = &other_return;
+                }
+
                 if (self.questions.get(anwser_id)) |question| {
                     std.log.scoped(.capnp_rpc).debug("{s}: return on existing question id {}", .{ self.log_ctx, anwser_id });
-                    question.on_return(question.context, &returns);
-                    question.deinit(self);
+                    question.on_return(question.context, effective);
+                    question.deinit(self, returns.releaseParamCaps());
 
                     const buffer_size = capnp.SegmentStore.single_segment_additional_data + wire.finish_size;
                     var buffer: [buffer_size]u8 = undefined;
@@ -392,15 +440,19 @@ pub const ConnectionV2 = struct {
         const answer_id = call.questionId();
         const target = try call.target();
 
+        const answer = try self.getOrCreateAnswer(answer_id);
         const sendTo = call.sendResultsTo();
         switch (sendTo.which()) {
-            .caller => {},
-            else => {
-                @panic("TODO: send unsuported");
+            .caller => {
+                answer.send_to_caller = true;
             },
+            .yourself => {
+                answer.send_to_caller = false;
+            },
+            .thirdParty => @panic("TODO: send unsuported"),
+            else => @panic("TODO: send unsuported"),
         }
 
-        const answer = try self.getOrCreateAnswer(answer_id);
         answer.call_segments = try segments.copy(self.allocator);
 
         switch (target.which()) {
@@ -463,6 +515,30 @@ pub const ConnectionV2 = struct {
         local.dispatch(local.context, method_id, &call_context) catch {
             @panic("TODO: send exception");
         };
+        // If the answer hands back a capability the caller hosts, the caller
+        // must keep its exports alive so the cap can be used later.
+        if (response.has_receiver_hosted_results()) {
+            returns.releaseParamCaps(false);
+        }
+
+        if (!answer.send_to_caller) {
+            // `sendResultsTo.yourself`: keep the real results locally so they
+            // can be picked up through `takeFromOtherQuestion`; only tell the
+            // peer that the results were sent elsewhere.
+            answer.return_segments = response.segments().copy(self.allocator) catch |err| unreachable_err(err);
+
+            var elsewhere = ReturnMessage.init(
+                self.allocator,
+                message_initial_segment_bytes,
+                answer.id,
+            ) catch |err| unreachable_err(err);
+            defer elsewhere.deinit();
+            var elsewhere_returns = elsewhere.returnBuilder() catch |err| unreachable_err(err);
+            elsewhere_returns.resultsSentElsewhere();
+            self.send(elsewhere.segments()) catch |err| unreachable_err(err);
+            return;
+        }
+
         response.reference_capabilities(self, answer.id) catch @panic("TODO");
 
         switch (returns.which()) {
@@ -557,9 +633,24 @@ pub const ConnectionV2 = struct {
     }
 };
 
-/// A `rpc.Message` holding a `Return` whose header fields are already set.
-/// Callers fill in the results, then hand the message to
-/// `ConnectionV2.completeAnswer`.
+const BounceParams = struct {
+    params: rpc.Payload.Reader,
+};
+
+fn bounceParamsCb(context: ?*anyopaque, _: ConnectionContext, payload: *rpc.Payload.Builder) void {
+    const bp: *BounceParams = @ptrCast(@alignCast(context.?));
+    const bounce_params = bp.params.content() catch @panic("TODO: send exception");
+    (payload.content() catch @panic("TODO: send exception"))
+        .copyFrom(bounce_params) catch @panic("TODO: send exception");
+    // TODO: copy/re-encode the params cap table. The current minimal tail call
+    // only forwards payload content, which is sufficient when params carry no
+    // capabilities.
+}
+
+fn onBouncedReturn(_: ?*anyopaque, returns: *const rpc.Return.Reader) void {
+    std.debug.assert(returns.resultsSentElsewhere() != null);
+}
+
 const ReturnMessage = struct {
     store: capnp.SegmentStore,
 
@@ -603,6 +694,20 @@ const ReturnMessage = struct {
         if (results) |res| {
             conn.refCapabilitiesFromPayload(answer_id, res, false);
         }
+    }
+
+    fn has_receiver_hosted_results(self: *const ReturnMessage) bool {
+        var root = self.store.asSegements().rootStruct(
+            rpc.Message.Reader,
+            rpc.Message.reader_trait,
+        ) catch return false;
+        const returns = (root.@"return"() catch return false) orelse return false;
+        const results = (returns.results() catch return false) orelse return false;
+        const cap_table = results.capTable() catch return false;
+        for (0..cap_table.length) |i| {
+            if (cap_table.get(@intCast(i)).which() == .receiverHosted) return true;
+        }
+        return false;
     }
 };
 
@@ -685,9 +790,11 @@ pub const Question = struct {
 
     internal_reference_capabilities: std.ArrayList(u32) = .empty,
 
-    fn deinit(self: *Question, conn: *ConnectionV2) void {
-        for (self.internal_reference_capabilities.items) |cap_idx| {
-            conn.unrefExport(cap_idx, 1);
+    fn deinit(self: *Question, conn: *ConnectionV2, release_param_caps: bool) void {
+        if (release_param_caps) {
+            for (self.internal_reference_capabilities.items) |cap_idx| {
+                conn.unrefExport(cap_idx, 1);
+            }
         }
         self.internal_reference_capabilities.deinit(conn.allocator);
         _ = conn.questions.remove(self.id);
@@ -705,6 +812,7 @@ const _empty_byte_slice: [0][]align(8) const u8 = .{};
 
 pub const Answer = struct {
     id: u32,
+    send_to_caller: bool = true,
     pending_calls: std.DoublyLinkedList = .{},
     // bytes that decode into a rpc.Message from the call message
     call_segments: capnp.Segments,
@@ -738,12 +846,15 @@ pub const Answer = struct {
     }
 
     fn dispatchPending(self: *Answer, conn: *ConnectionV2) void {
+        if (self.pending_calls.first == null) return;
+
         var msg = self.return_segments;
         std.debug.assert(msg.items.len > 0);
 
         const message = msg.rootStruct(rpc.Message.Reader, rpc.Message.reader_trait) catch |err| unreachable_err(err);
         const returns = (message.@"return"() catch |err| unreachable_err(err)).?;
-        const payload = (returns.results() catch |err| unreachable_err(err)).?;
+        // A Return carrying `takeFromOtherQuestion` has no local results.
+        const payload = (returns.results() catch |err| unreachable_err(err)) orelse return;
 
         while (self.pending_calls.popFirst()) |node| {
             const pending: *PendingCall = @fieldParentPtr("node", node);
