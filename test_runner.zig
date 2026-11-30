@@ -21,6 +21,76 @@ const BORDER: [80]u8 = @splat('=');
 // use in custom panic handler
 var current_test: ?[]const u8 = null;
 
+// Per-test capture of anything written through `std.Options.debug_io`
+// (`std.debug.print`, `std.log`, panic/stack traces, ...). The test runner
+// installs a `drain` on the default threaded stderr writer that appends to
+// `capture_buf` while a test is running, and forwards to the real stderr
+// otherwise. This keeps passing tests quiet while failing tests still show
+// their output.
+var capture_buf: std.ArrayList(u8) = .empty;
+var capture_allocator: Allocator = undefined;
+var capturing: bool = false;
+var real_drain: *const fn (
+    w: *std.Io.Writer,
+    data: []const []const u8,
+    splat: usize,
+) std.Io.Writer.Error!usize = undefined;
+
+const capture_vtable: std.Io.Writer.VTable = .{ .drain = captureDrain };
+
+fn captureDrain(
+    w: *std.Io.Writer,
+    data: []const []const u8,
+    splat: usize,
+) std.Io.Writer.Error!usize {
+    if (!capturing) return real_drain(w, data, splat);
+
+    const buffered = w.buffered();
+    w.end = 0;
+    capture_buf.appendSlice(capture_allocator, buffered) catch return error.WriteFailed;
+
+    var written: usize = 0;
+    if (data.len == 0) return written;
+
+    for (data[0 .. data.len - 1]) |chunk| {
+        capture_buf.appendSlice(capture_allocator, chunk) catch return error.WriteFailed;
+        written += chunk.len;
+    }
+    const last = data[data.len - 1];
+    for (0..splat) |_| {
+        capture_buf.appendSlice(capture_allocator, last) catch return error.WriteFailed;
+        written += last.len;
+    }
+    return written;
+}
+
+fn installCapture(allocator: Allocator) void {
+    capture_allocator = allocator;
+
+    const threaded = std.Options.debug_threaded_io orelse
+        @panic("std.Options.debug_threaded_io is null");
+    if (std.Options.debug_io.userdata != @as(?*anyopaque, threaded)) {
+        @panic("std.Options.debug_io does not use std.Options.debug_threaded_io");
+    }
+
+    real_drain = threaded.stderr_writer.interface.vtable.drain;
+    threaded.stderr_writer.interface.vtable = &capture_vtable;
+}
+
+fn beginTest() void {
+    capture_buf.clearRetainingCapacity();
+    capturing = true;
+}
+
+fn endTest(show: bool) void {
+    capturing = false;
+    if (show and capture_buf.items.len != 0) {
+        // `capturing` is false, so this is forwarded to the real stderr.
+        std.debug.print("{s}", .{capture_buf.items});
+    }
+    capture_buf.clearRetainingCapacity();
+}
+
 pub fn main(init: std.process.Init) !void {
     var mem: [8192]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&mem);
@@ -28,6 +98,8 @@ pub fn main(init: std.process.Init) !void {
     const allocator = fba.allocator();
 
     const env = Env.init(init.environ_map);
+
+    if (env.capture) installCapture(init.gpa);
 
     std.testing.io_instance = .init(init.gpa, .{
         .argv0 = .init(init.minimal.args),
@@ -93,21 +165,26 @@ pub fn main(init: std.process.Init) !void {
 
         current_test = friendly_name;
         initTestAllocator();
+        if (env.capture) beginTest();
         const result = t.func();
 
         for (after_each.items) |ae| {
-            try ae.func();
+            ae.func() catch |err| {
+                if (env.capture) endTest(true);
+                current_test = null;
+                return err;
+            };
         }
 
         current_test = null;
 
         const ns_taken = slowest.endTiming(io, friendly_name);
 
-        if (std.testing.allocator_instance.deinit() > 0) {
-            leak += 1;
-            Printer.status(.fail, "\n{s}\n\"{s}\" - Memory Leak\n{s}\n", .{ BORDER, friendly_name, BORDER });
-        }
+        const leaked = std.testing.allocator_instance.deinit() > 0;
+        if (leaked) leak += 1;
 
+        var error_name: ?[]const u8 = null;
+        var error_trace: ?*std.builtin.StackTrace = null;
         if (result) |_| {
             pass += 1;
         } else |err| switch (err) {
@@ -118,14 +195,26 @@ pub fn main(init: std.process.Init) !void {
             else => {
                 status = .fail;
                 fail += 1;
-                Printer.status(.fail, "\n{s}\n\"{s}\" - {s}\n{s}\n", .{ BORDER, friendly_name, @errorName(err), BORDER });
-                if (@errorReturnTrace()) |trace| {
-                    std.debug.dumpErrorReturnTrace(trace);
-                }
-                if (env.fail_first) {
-                    break;
-                }
+                error_name = @errorName(err);
+                error_trace = @errorReturnTrace();
             },
+        }
+
+        // Replay captured output only for failing/leaking tests, before the
+        // runner's own diagnostics.
+        if (env.capture) endTest(status == .fail or leaked);
+
+        if (leaked) {
+            Printer.status(.fail, "\n{s}\n\"{s}\" - Memory Leak\n{s}\n", .{ BORDER, friendly_name, BORDER });
+        }
+        if (error_name) |name| {
+            Printer.status(.fail, "\n{s}\n\"{s}\" - {s}\n{s}\n", .{ BORDER, friendly_name, name, BORDER });
+            if (error_trace) |trace| {
+                std.debug.dumpErrorReturnTrace(trace);
+            }
+            if (env.fail_first) {
+                break;
+            }
         }
 
         if (env.verbose) {
@@ -267,12 +356,14 @@ const SlowTracker = struct {
 const Env = struct {
     verbose: bool,
     fail_first: bool,
+    capture: bool,
     filter: ?[]const u8,
 
     fn init(map: *const std.process.Environ.Map) Env {
         return .{
             .verbose = readEnvBool(map, "TEST_VERBOSE", true),
             .fail_first = readEnvBool(map, "TEST_FAIL_FIRST", false),
+            .capture = readEnvBool(map, "TEST_CAPTURE", true),
             .filter = readEnv(map, "TEST_FILTER"),
         };
     }
@@ -289,6 +380,13 @@ const Env = struct {
 
 pub const panic = std.debug.FullPanic(struct {
     pub fn panicFn(msg: []const u8, first_trace_addr: ?usize) noreturn {
+        // Panic output goes through `std.Options.debug_io`, so disable capture
+        // and replay whatever the test printed before panicking.
+        capturing = false;
+        if (capture_buf.items.len != 0) {
+            std.debug.print("{s}", .{capture_buf.items});
+            capture_buf.clearRetainingCapacity();
+        }
         if (current_test) |ct| {
             std.debug.print("\x1b[31m{s}\npanic running \"{s}\"\n{s}\x1b[0m\n", .{ BORDER, ct, BORDER });
         }
