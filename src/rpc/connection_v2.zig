@@ -181,7 +181,7 @@ pub const ConnectionV2 = struct {
         calld.copyTo(self, &call);
 
         const params = call.params() catch unreachable;
-        self.refExportFromPayload(question.id, params.asReader(), true);
+        self.refCapabilitiesFromPayload(question.id, params.asReader(), true);
 
         try self.send(store.asSegements());
 
@@ -229,6 +229,9 @@ pub const ConnectionV2 = struct {
             // the author of the answer is the current vat
             // so this capability is in our exports
             .senderHosted => self.dispatchExportedCap(descriptor.senderHosted().?, answer),
+            .receiverHosted => {
+                std.log.scoped(.capnp_rpc).warn("{s}: TODO dispatchCapDescriptor handle reciverHosted", .{self.log_ctx});
+            },
             else => @panic("TODO"),
         }
     }
@@ -498,7 +501,7 @@ pub const ConnectionV2 = struct {
         self.dispatchCapDescriptor(pending_call.apply_transform(&payload), answer);
     }
 
-    pub fn refExportFromPayload(
+    pub fn refCapabilitiesFromPayload(
         self: *ConnectionV2,
         qoa_idx: u32,
         payload: rpc.Payload.Reader,
@@ -522,7 +525,7 @@ pub const ConnectionV2 = struct {
                     const cap_idx = cap_desc.senderHosted().?;
                     if (self.exports.get(cap_idx)) |expo| {
                         expo.ref_count += 1;
-                        std.log.scoped(.capnp_rcp).debug("{s}: reference export {} by {s} id {}", .{
+                        std.log.scoped(.capnp_rpc).debug("{s}: reference export {} by {s} id {}", .{
                             self.log_ctx,
                             expo.id,
                             if (is_question) "question" else "answer",
@@ -532,7 +535,11 @@ pub const ConnectionV2 = struct {
                     }
                 },
                 .senderPromise => @panic("TODO"),
-                .receiverHosted => @panic("TODO"),
+                .receiverHosted => {
+                    std.log.scoped(.capnp_rpc).debug("{s}: TODO refCapabilitiesFromPayload handle receiverHosted", .{self.log_ctx});
+                    // const cap_idx = cap_desc.receiverHosted().?;
+                    // self.imports.getOrPut(self.allocator, cap_idx);
+                },
                 .receiverAnswer => @panic("TODO"),
                 .thirdPartyHosted => @panic("TODO"),
                 else => @panic("capability type not defined"),
@@ -594,7 +601,7 @@ const ReturnMessage = struct {
         const returns = (try root.@"return"()).?;
         const results = try returns.results();
         if (results) |res| {
-            conn.refExportFromPayload(answer_id, res, false);
+            conn.refCapabilitiesFromPayload(answer_id, res, false);
         }
     }
 };
