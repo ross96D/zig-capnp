@@ -128,6 +128,37 @@ test "a failing method returns an exception" {
     try reply.expectException("MethodNotFound");
 }
 
+test "pipelined call on a failed answer receives the exception" {
+    const pair = try h.Pair.init(testing.allocator);
+    defer pair.deinit();
+
+    var provider = fixtures.Provider{};
+    provider.init();
+    try pair.server.setBootstrap(provider.capability());
+    const bootstrap = try pair.bootstrap();
+
+    // This call will fail on the callee.
+    const failing = try pair.callText(.{
+        .target = .{ .imported_cap = bootstrap.cap },
+        .interface_id = h.echo_id,
+        .method_id = 99, // Provider -> unimplemented "MethodNotFound"
+    }, "");
+
+    // Pipeline on its result before the Return arrives.
+    const pipelined = try pair.callText(.{
+        .target = .{ .promised_answer = .{
+            .question_id = failing.question_id,
+            .transforms = &.{},
+        } },
+        .interface_id = h.echo_id,
+    }, "");
+
+    try pair.pump();
+
+    try failing.expectException("MethodNotFound");
+    try pipelined.expectException("MethodNotFound");
+}
+
 test "pipelined call on a receiverHosted result is bounced to its owner" {
     const pair = try h.Pair.init(testing.allocator);
     defer pair.deinit();
@@ -162,4 +193,39 @@ test "pipelined call on a receiverHosted result is bounced to its owner" {
     try testing.expect(provider_call.done);
     try provider_call.expectReceiverHosted(0, own_cap.export_id);
     try pipelined.expectText("pipelined");
+}
+
+test "a returned capability stays callable after the call finishes" {
+    // TODO: requires the import lifecycle (record senderHosted imports,
+    // retention-aware Finish/releaseResultCaps, and Release). Deferred.
+    if (true) return error.SkipZigTest;
+
+    const pair = try h.Pair.init(testing.allocator);
+    defer pair.deinit();
+
+    var provider = fixtures.Provider{};
+    provider.init();
+    try pair.server.setBootstrap(provider.capability());
+    const bootstrap = try pair.bootstrap();
+
+    // Obtain a server-hosted capability (Provider method 2).
+    const reply = try pair.callText(.{
+        .target = .{ .imported_cap = bootstrap.cap },
+        .interface_id = h.echo_id,
+        .method_id = 2,
+    }, "");
+    try pair.pump();
+
+    const cap = reply.cap(0);
+    try testing.expectEqual(rpc.CapDescriptor.Tag.senderHosted, cap.tag);
+
+    // The call is finished and the caller still holds the capability, so it
+    // must remain callable.
+    const echoed = try pair.callText(.{
+        .target = .{ .imported_cap = cap.id },
+        .interface_id = h.echo_id_2,
+    }, "still alive");
+    try pair.pump();
+
+    try echoed.expectText("still alive");
 }

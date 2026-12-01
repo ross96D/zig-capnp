@@ -513,17 +513,28 @@ pub const ConnectionV2 = struct {
         };
 
         local.dispatch(local.context, method_id, &call_context);
+        self.finishAnswer(answer, &response);
+    }
 
-        // If the answer hands back a capability the caller hosts, the caller
-        // must keep its exports alive so the cap can be used later.
-        if (response.has_receiver_hosted_results()) {
-            returns.releaseParamCaps(false);
+    fn finishAnswer(self: *ConnectionV2, answer: *Answer, response: *ReturnMessage) void {
+        var returns = response.returnBuilder() catch |err| unreachable_err(err);
+
+        switch (returns.which()) {
+            .results => {
+                // If the answer hands back a capability the caller hosts, the
+                // caller must keep its exports alive so the cap can be used later.
+                if (response.has_receiver_hosted_results()) {
+                    returns.releaseParamCaps(false);
+                }
+            },
+            .exception => {},
+            else => @panic("answer produced neither results nor an exception"),
         }
 
         if (!answer.send_to_caller) {
-            // `sendResultsTo.yourself`: keep the real results locally so they
-            // can be picked up through `takeFromOtherQuestion`; only tell the
-            // peer that the results were sent elsewhere.
+            // `sendResultsTo.yourself`: keep the real message locally so it can
+            // be picked up through `takeFromOtherQuestion`; only tell the peer
+            // that the results were sent elsewhere.
             answer.return_segments = response.segments().copy(self.allocator) catch |err| unreachable_err(err);
 
             var elsewhere = ReturnMessage.init(
@@ -538,13 +549,33 @@ pub const ConnectionV2 = struct {
             return;
         }
 
-        switch (returns.which()) {
-            .results => response.reference_capabilities(self, answer.id) catch @panic("TODO"),
-            .exception => {},
-            else => @panic("dispatch produced neither results nor an exception"),
+        if (returns.which() == .results) {
+            response.reference_capabilities(self, answer.id) catch @panic("TODO");
         }
 
         self.completeAnswer(answer, response.segments()) catch |err| std.debug.panic("TODO {}", .{err});
+    }
+
+    /// Answer `answer` with the same exception as `exception`. Used for calls
+    /// pipelined on an answer that failed.
+    fn completeAnswerWithException(
+        self: *ConnectionV2,
+        answer: *Answer,
+        exception: rpc.Exception.Reader,
+    ) void {
+        var response = ReturnMessage.init(
+            self.allocator,
+            message_initial_segment_bytes,
+            answer.id,
+        ) catch |err| unreachable_err(err);
+        defer response.deinit();
+
+        var returns = response.returnBuilder() catch |err| unreachable_err(err);
+        var exception_builder = returns.exception() catch |err| unreachable_err(err);
+        exception_builder.reason(exception.reason() catch "exception") catch |err| unreachable_err(err);
+        exception_builder.type(exception.type());
+
+        self.finishAnswer(answer, &response);
     }
 
     fn onCallPromisedAnswer(
@@ -565,16 +596,26 @@ pub const ConnectionV2 = struct {
         const segments = promised_answer.return_segments;
         const msg = segments.rootStruct(rpc.Message.Reader, rpc.Message.reader_trait) catch |err| unreachable_err(err);
         const returns = (msg.@"return"() catch |err| unreachable_err(err)).?;
-        const payload = (returns.results() catch |err| unreachable_err(err)).?;
-
-        // TODO: This is an unnecessary allocation. We are using PendingCall here just to code reuse.
-        const pending_call = try PendingCall.init(self.allocator, answer_id, promise);
-        defer pending_call.deinit(self.allocator);
 
         const answer = self.answers.getPtr(answer_id) orelse
             @panic("BUG: pending answer released but pending call is alive");
 
-        self.dispatchCapDescriptor(pending_call.apply_transform(&payload), answer);
+        switch (returns.which()) {
+            .results => {
+                const payload = (returns.results() catch |err| unreachable_err(err)).?;
+
+                // TODO: This is an unnecessary allocation. We are using PendingCall here just to code reuse.
+                const pending_call = try PendingCall.init(self.allocator, answer_id, promise);
+                defer pending_call.deinit(self.allocator);
+
+                self.dispatchCapDescriptor(pending_call.apply_transform(&payload), answer);
+            },
+            .exception => {
+                const exception = (returns.exception() catch |err| unreachable_err(err)).?;
+                self.completeAnswerWithException(answer, exception);
+            },
+            else => @panic("TODO: promised answer returned takeFromOtherQuestion/canceled"),
+        }
     }
 
     pub fn refCapabilitiesFromPayload(
@@ -870,15 +911,31 @@ pub const Answer = struct {
 
         const message = msg.rootStruct(rpc.Message.Reader, rpc.Message.reader_trait) catch |err| unreachable_err(err);
         const returns = (message.@"return"() catch |err| unreachable_err(err)).?;
-        // A Return carrying `takeFromOtherQuestion` has no local results.
-        const payload = (returns.results() catch |err| unreachable_err(err)) orelse return;
 
-        while (self.pending_calls.popFirst()) |node| {
-            const pending: *PendingCall = @fieldParentPtr("node", node);
-            defer pending.deinit(conn.allocator);
+        switch (returns.which()) {
+            .results => {
+                const payload = (returns.results() catch |err| unreachable_err(err)) orelse return;
 
-            const pending_answer = conn.answers.getPtr(pending.answer_id) orelse @panic("BUG: pending answer released but pending call is alive");
-            conn.dispatchCapDescriptor(pending.apply_transform(&payload), pending_answer);
+                while (self.pending_calls.popFirst()) |node| {
+                    const pending: *PendingCall = @fieldParentPtr("node", node);
+                    defer pending.deinit(conn.allocator);
+
+                    const pending_answer = conn.answers.getPtr(pending.answer_id) orelse @panic("BUG: pending answer released but pending call is alive");
+                    conn.dispatchCapDescriptor(pending.apply_transform(&payload), pending_answer);
+                }
+            },
+            .exception => {
+                const exception = (returns.exception() catch |err| unreachable_err(err)) orelse return;
+
+                while (self.pending_calls.popFirst()) |node| {
+                    const pending: *PendingCall = @fieldParentPtr("node", node);
+                    defer pending.deinit(conn.allocator);
+
+                    const pending_answer = conn.answers.getPtr(pending.answer_id) orelse @panic("BUG: pending answer released but pending call is alive");
+                    conn.completeAnswerWithException(pending_answer, exception);
+                }
+            },
+            else => @panic("TODO: pending calls on takeFromOtherQuestion/canceled"),
         }
     }
 };
