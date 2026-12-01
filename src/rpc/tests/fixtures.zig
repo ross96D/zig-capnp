@@ -32,20 +32,26 @@ pub const Provider = struct {
         return self.iface.capability();
     }
 
-    fn dispatch(context: ?*anyopaque, method_id: u16, call: *h.Call) anyerror!void {
+    fn dispatch(context: ?*anyopaque, method_id: u16, call: *h.Call) void {
         const self: *Provider = @ptrCast(@alignCast(context.?));
         self.calls += 1;
 
         switch (method_id) {
-            0 => try call.replyText(try call.text()),
-            1 => {
-                const caller = try call.paramCap(0);
-                if (caller.tag != .senderHosted) return error.ExpectedSenderHosted;
-                try call.replyReceiverHosted(caller.id);
+            0 => {
+                const text = call.text() catch |err| return call.failFromError(err);
+                call.replyText(text) catch |err| call.failFromError(err);
             },
-            2 => self.result_export = try call.replyCap(echo2.capability()),
-            3 => self.result_export = try call.replyTextWithCap(try call.text(), echo2.capability()),
-            else => return error.MethodNotFound,
+            1 => {
+                const caller = call.paramCap(0) catch |err| return call.failFromError(err);
+                if (caller.tag != .senderHosted) return call.fail(.failed, "ExpectedSenderHosted");
+                call.replyReceiverHosted(caller.id) catch |err| call.failFromError(err);
+            },
+            2 => self.result_export = call.replyCap(echo2.capability()) catch |err| return call.failFromError(err),
+            3 => {
+                const text = call.text() catch |err| return call.failFromError(err);
+                self.result_export = call.replyTextWithCap(text, echo2.capability()) catch |err| return call.failFromError(err);
+            },
+            else => call.fail(.unimplemented, "MethodNotFound"),
         }
     }
 };

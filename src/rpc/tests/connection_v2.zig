@@ -106,6 +106,28 @@ test "finish with releaseResultCaps releases result exports" {
     try testing.expect(pair.server.exports.contains(target));
 }
 
+test "a failing method returns an exception" {
+    const pair = try h.Pair.init(testing.allocator);
+    defer pair.deinit();
+
+    var provider = fixtures.Provider{};
+    provider.init();
+    try pair.server.setBootstrap(provider.capability());
+    const bootstrap = try pair.bootstrap();
+
+    // Provider returns error.MethodNotFound for unknown methods.
+    const reply = try pair.callText(.{
+        .target = .{ .imported_cap = bootstrap.cap },
+        .interface_id = h.echo_id,
+        .method_id = 99,
+    }, "");
+
+    try pair.pump();
+
+    try testing.expect(reply.done);
+    try reply.expectException("MethodNotFound");
+}
+
 test "pipelined call on a receiverHosted result is bounced to its owner" {
     const pair = try h.Pair.init(testing.allocator);
     defer pair.deinit();

@@ -512,9 +512,8 @@ pub const ConnectionV2 = struct {
             .results = &returns,
         };
 
-        local.dispatch(local.context, method_id, &call_context) catch {
-            @panic("TODO: send exception");
-        };
+        local.dispatch(local.context, method_id, &call_context);
+
         // If the answer hands back a capability the caller hosts, the caller
         // must keep its exports alive so the cap can be used later.
         if (response.has_receiver_hosted_results()) {
@@ -539,12 +538,13 @@ pub const ConnectionV2 = struct {
             return;
         }
 
-        response.reference_capabilities(self, answer.id) catch @panic("TODO");
-
         switch (returns.which()) {
-            .results => self.completeAnswer(answer, response.segments()) catch |err| std.debug.panic("TODO {}", .{err}),
-            else => @panic("TODO"),
+            .results => response.reference_capabilities(self, answer.id) catch @panic("TODO"),
+            .exception => {},
+            else => @panic("dispatch produced neither results nor an exception"),
         }
+
+        self.completeAnswer(answer, response.segments()) catch |err| std.debug.panic("TODO {}", .{err});
     }
 
     fn onCallPromisedAnswer(
@@ -736,13 +736,30 @@ pub const CallContext = struct {
     context: ConnectionContext,
     params: *const rpc.Payload.Reader,
     results: *rpc.Return.Builder,
+
+    /// Turns this Return into an exception. This is terminal: the dispatch
+    /// function must return immediately after calling it.
+    pub fn fail(self: *CallContext, kind: rpc.Exception.Type, reason: [:0]const u8) void {
+        var exception = self.results.exception() catch @panic("TODO: cannot build exception");
+        exception.reason(reason) catch @panic("TODO: cannot build exception");
+        exception.type(kind);
+    }
+
+    /// Convenience for infrastructure errors: reports them as `.failed`.
+    pub fn failFromError(self: *CallContext, err: anyerror) void {
+        if (err == std.mem.Allocator.Error.OutOfMemory) {
+            self.fail(.overloaded, @errorName(err));
+        } else {
+            self.fail(.failed, @errorName(err));
+        }
+    }
 };
 
 pub const DispatchFn = *const fn (
     context: ?*anyopaque,
     method_id: u16,
     call_context: *CallContext,
-) anyerror!void;
+) void;
 
 /// Capability located in the current side of the connection
 pub const ExportedCapability = struct {

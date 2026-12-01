@@ -219,6 +219,11 @@ pub const Outcome = struct {
         try std.testing.expectEqualStrings(expected, text);
     }
 
+    pub fn expectException(self: *const Outcome, reason_contains: []const u8) !void {
+        const reason = self.exception orelse return error.ExpectedException;
+        try std.testing.expect(std.mem.indexOf(u8, reason, reason_contains) != null);
+    }
+
     pub fn cap(self: *const Outcome, index: usize) CapDesc {
         return self.caps[index];
     }
@@ -243,7 +248,11 @@ fn onOutcomeReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) void
     defer outcome.done = true;
 
     switch (returns.which()) {
-        .exception => outcome.exception = "exception",
+        .exception => {
+            const exception = (returns.exception() catch return) orelse return;
+            const reason = exception.reason() catch return;
+            outcome.exception = outcome.allocator.dupe(u8, reason) catch @panic("OOM");
+        },
         .results => {
             const payload = (returns.results() catch @panic("call answer has no payload")) orelse return;
             const content = payload.content() catch return;
@@ -292,7 +301,7 @@ fn emptyParams(_: ?*anyopaque, _: ConnectionContext, _: *rpc.Payload.Builder) vo
 // Dispatch helpers
 // ----------------------------------------------------------------------
 
-pub const Dispatch = *const fn (context: ?*anyopaque, method_id: u16, call: *Call) anyerror!void;
+pub const Dispatch = *const fn (context: ?*anyopaque, method_id: u16, call: *Call) void;
 
 /// A test capability: an interface id, a dispatch function, and an optional
 /// user context. Keep the `Interface` alive for as long as the connection may
@@ -310,10 +319,10 @@ pub const Interface = struct {
         };
     }
 
-    fn trampoline(context: ?*anyopaque, method_id: u16, call_context: *CallContext) anyerror!void {
+    fn trampoline(context: ?*anyopaque, method_id: u16, call_context: *CallContext) void {
         const self: *const Interface = @ptrCast(@alignCast(context.?));
         var call = Call{ .ctx = call_context, .context = self.context };
-        return self.dispatch(self.context, method_id, &call);
+        self.dispatch(self.context, method_id, &call);
     }
 };
 
@@ -366,11 +375,22 @@ pub const Call = struct {
         const descriptor = cap_table.get(index);
         return .{ .tag = descriptor.which(), .id = descriptorId(descriptor) };
     }
+
+    /// Terminal: report an exception and return immediately.
+    pub fn fail(self: *Call, kind: rpc.Exception.Type, reason: [:0]const u8) void {
+        self.ctx.fail(kind, reason);
+    }
+
+    pub fn failFromError(self: *Call, err: anyerror) void {
+        self.ctx.failFromError(err);
+    }
 };
 
-fn echoDispatch(_: ?*anyopaque, method_id: u16, call: *Call) anyerror!void {
-    if (method_id != 0) return error.MethodNotFound;
-    try call.replyText(try call.text());
+fn echoDispatch(_: ?*anyopaque, method_id: u16, call: *Call) void {
+    if (method_id != 0) return call.fail(.unimplemented, "MethodNotFound");
+
+    const text = call.text() catch |err| return call.failFromError(err);
+    call.replyText(text) catch |err| call.failFromError(err);
 }
 
 /// The standard echo capability: method 0 returns its text parameter unchanged.
