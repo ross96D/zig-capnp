@@ -188,10 +188,25 @@ pub const Bootstrap = struct {
     exception: ?[]const u8 = null,
 
     pub fn expectException(self: *const Bootstrap, reason_contains: []const u8) !void {
-        const reason = self.exception orelse return error.ExpectedException;
-        try std.testing.expect(std.mem.indexOf(u8, reason, reason_contains) != null);
+        const reason = self.exception orelse return failExpectation(
+            "bootstrap question {d}: expected an exception, but the call completed with cap {d}",
+            .{ self.question_id, self.cap },
+        );
+        if (std.mem.indexOf(u8, reason, reason_contains) == null) {
+            return failExpectation(
+                "bootstrap question {d}: expected exception containing \"{s}\", got \"{s}\"",
+                .{ self.question_id, reason_contains, reason },
+            );
+        }
     }
 };
+
+/// Print a hint and return a single failure error. `std.debug.print` output is
+/// captured by the test runner and replayed when the test fails.
+fn failExpectation(comptime format: []const u8, args: anytype) error{ExpectationFailed} {
+    std.debug.print(format ++ "\n", args);
+    return error.ExpectationFailed;
+}
 
 fn onBootstrapReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) void {
     const state: *Bootstrap = @ptrCast(@alignCast(context.?));
@@ -230,24 +245,52 @@ pub const Outcome = struct {
     text: ?[]const u8 = null,
     caps: []CapDesc = &.{},
 
-    pub fn expectText(self: *const Outcome, expected: []const u8) !void {
-        const text = self.text orelse return error.ExpectedTextResult;
-        try std.testing.expectEqualStrings(expected, text);
-    }
-
-    pub fn expectException(self: *const Outcome, reason_contains: []const u8) !void {
-        const reason = self.exception orelse return error.ExpectedException;
-        try std.testing.expect(std.mem.indexOf(u8, reason, reason_contains) != null);
-    }
-
     pub fn cap(self: *const Outcome, index: usize) CapDesc {
         return self.caps[index];
     }
 
+    pub fn expectText(self: *const Outcome, expected_text: []const u8) !void {
+        const text = self.text orelse return self.expected(.text);
+        if (!std.mem.eql(u8, text, expected_text)) {
+            return failExpectation(
+                "question {d}: expected text \"{s}\", got \"{s}\"",
+                .{ self.question_id, expected_text, text },
+            );
+        }
+    }
+
+    pub fn expectException(self: *const Outcome, reason_contains: []const u8) !void {
+        const reason = self.exception orelse return self.expected(.exception);
+        if (std.mem.indexOf(u8, reason, reason_contains) == null) {
+            return failExpectation(
+                "question {d}: expected exception containing \"{s}\", got \"{s}\"",
+                .{ self.question_id, reason_contains, reason },
+            );
+        }
+    }
+
     pub fn expectCap(self: *const Outcome, index: usize, tag: rpc.CapDescriptor.Tag, id: u32) !void {
+        if (index >= self.caps.len) {
+            return failExpectation(
+                "question {d}: expected cap {s}({d}) at index {d}, but the result has {d} descriptor(s)",
+                .{ self.question_id, @tagName(tag), id, index, self.caps.len },
+            );
+        }
+
         const descriptor = self.cap(index);
-        try std.testing.expectEqual(tag, descriptor.tag);
-        try std.testing.expectEqual(id, descriptor.id);
+        if (descriptor.tag != tag or descriptor.id != id) {
+            return failExpectation(
+                "question {d}: expected cap {s}({d}) at index {d}, got {s}({d})",
+                .{
+                    self.question_id,
+                    @tagName(tag),
+                    id,
+                    index,
+                    @tagName(descriptor.tag),
+                    descriptor.id,
+                },
+            );
+        }
     }
 
     pub fn expectSenderHosted(self: *const Outcome, index: usize, id: u32) !void {
@@ -257,7 +300,41 @@ pub const Outcome = struct {
     pub fn expectReceiverHosted(self: *const Outcome, index: usize, id: u32) !void {
         try self.expectCap(index, .receiverHosted, id);
     }
+
+    /// Build a hint for "the value we expected isn't here".
+    fn expected(self: *const Outcome, what: Expectation) error{ExpectationFailed} {
+        if (!self.done) {
+            return failExpectation(
+                "question {d}: expected {s}, but the call has not completed",
+                .{ self.question_id, @tagName(what) },
+            );
+        }
+        if (self.exception) |reason| {
+            return failExpectation(
+                "question {d}: expected {s}, but the call failed with \"{s}\"",
+                .{ self.question_id, @tagName(what), reason },
+            );
+        }
+        if (self.text) |text| {
+            return failExpectation(
+                "question {d}: expected {s}, but the result was text \"{s}\"",
+                .{ self.question_id, @tagName(what), text },
+            );
+        }
+        if (self.caps.len != 0) {
+            return failExpectation(
+                "question {d}: expected {s}, but the result had {d} capability descriptor(s)",
+                .{ self.question_id, @tagName(what), self.caps.len },
+            );
+        }
+        return failExpectation(
+            "question {d}: expected {s}, but the result was empty",
+            .{ self.question_id, @tagName(what) },
+        );
+    }
 };
+
+const Expectation = enum { text, exception };
 
 fn onOutcomeReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) void {
     const outcome: *Outcome = @ptrCast(@alignCast(context.?));

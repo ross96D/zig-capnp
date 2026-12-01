@@ -271,9 +271,9 @@ test "an unknown message type is answered with unimplemented" {
 }
 
 test "a returned capability stays callable after the call finishes" {
-    // TODO: requires the import lifecycle (record senderHosted imports,
-    // retention-aware Finish/releaseResultCaps, and Release). Deferred.
-    if (true) return error.SkipZigTest;
+    // // TODO: requires the import lifecycle (record senderHosted imports,
+    // // retention-aware Finish/releaseResultCaps, and Release). Deferred.
+    // if (true) return error.SkipZigTest;
 
     const pair = try h.Pair.init(testing.allocator);
     defer pair.deinit();
