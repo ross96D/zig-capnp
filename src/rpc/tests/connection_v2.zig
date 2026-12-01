@@ -3,6 +3,7 @@
 
 const std = @import("std");
 
+const capnp = @import("capnp");
 const rpc = @import("../generated/rpc.zig");
 const connection = @import("../connection_v2.zig");
 const h = @import("harness.zig");
@@ -193,6 +194,80 @@ test "pipelined call on a receiverHosted result is bounced to its owner" {
     try testing.expect(provider_call.done);
     try provider_call.expectReceiverHosted(0, own_cap.export_id);
     try pipelined.expectText("pipelined");
+}
+
+test "bootstrap without a bootstrap capability returns an exception" {
+    const pair = try h.Pair.init(testing.allocator);
+    defer pair.deinit();
+
+    // The server deliberately has no bootstrap capability.
+    const bootstrap = try pair.startBootstrap();
+    try pair.pump();
+
+    try testing.expect(bootstrap.done);
+    try bootstrap.expectException("bootstrap");
+}
+
+test "calling an unknown capability returns an exception" {
+    const pair = try h.Pair.init(testing.allocator);
+    defer pair.deinit();
+
+    const reply = try pair.callText(.{
+        .target = .{ .imported_cap = 0xDEAD_BEEF },
+        .interface_id = h.echo_id,
+    }, "");
+
+    try pair.pump();
+
+    try reply.expectException("Unknown capability");
+}
+
+test "pipelined call on an unknown question returns an exception" {
+    const pair = try h.Pair.init(testing.allocator);
+    defer pair.deinit();
+
+    // No question with this id was ever asked.
+    const reply = try pair.callText(.{
+        .target = .{ .promised_answer = .{
+            .question_id = 0xDEAD,
+            .transforms = &.{},
+        } },
+        .interface_id = h.echo_id,
+    }, "");
+
+    try pair.pump();
+
+    try testing.expect(reply.done);
+    try testing.expect(reply.exception != null);
+}
+
+test "an unknown message type is answered with unimplemented" {
+    const pair = try h.Pair.init(testing.allocator);
+    defer pair.deinit();
+
+    var store = try capnp.SegmentStore.init(testing.allocator, 256);
+    defer store.deinit();
+
+    var message = try store.rootStruct(
+        rpc.Message.Builder,
+        rpc.Message.Reader,
+        rpc.Message.builder_trait,
+    );
+    // An unrecognized union tag.
+    message.builder.writeIntField(u16, 0, 0x7FFF);
+
+    try pair.server.onMessage(store.asSegements());
+
+    try pair.flushServer();
+    const segments = (try pair.pipe.endpoint(.b).receive(testing.allocator)) orelse
+        return error.ExpectedUnimplementedReply;
+    defer {
+        for (segments.items) |item| testing.allocator.free(item);
+        testing.allocator.free(segments.items);
+    }
+
+    const reply = try segments.rootStruct(rpc.Message.Reader, rpc.Message.reader_trait);
+    try testing.expectEqual(rpc.Message.Tag.unimplemented, reply.which());
 }
 
 test "a returned capability stays callable after the call finishes" {

@@ -304,16 +304,17 @@ pub const ConnectionV2 = struct {
             .bootstrap => {
                 const bootstraps = (try message.bootstrap()).?;
 
+                const answer = try self.getOrCreateAnswer(bootstraps.questionId());
+
                 if (self.exports.get(self.bootstrap_cap_id) == null) {
-                    @panic("TODO send exception no bootstrap interface");
+                    self.completeAnswerWithException(answer, .failed, "no bootstrap interface");
+                    return;
                 }
 
                 const buffer_size = 8 * (1 + comptime capnp.sizeOfStruct(rpc.Message.builder_trait) +
                     capnp.sizeOfStruct(rpc.Return.builder_trait) +
                     capnp.sizeOfStruct(rpc.Payload.builder_trait) +
                     capnp.sizeOfCompositeList(rpc.CapDescriptor.builder_trait, 1));
-
-                const answer = try self.getOrCreateAnswer(bootstraps.questionId());
 
                 var buffer: [buffer_size + capnp.SegmentStore.single_segment_additional_data]u8 align(8) = undefined;
                 var stack_allocator = std.heap.FixedBufferAllocator.init(&buffer);
@@ -556,12 +557,12 @@ pub const ConnectionV2 = struct {
         self.completeAnswer(answer, response.segments()) catch |err| std.debug.panic("TODO {}", .{err});
     }
 
-    /// Answer `answer` with the same exception as `exception`. Used for calls
-    /// pipelined on an answer that failed.
+    /// Answer `answer` with an exception of `kind`/`reason`.
     fn completeAnswerWithException(
         self: *ConnectionV2,
         answer: *Answer,
-        exception: rpc.Exception.Reader,
+        kind: rpc.Exception.Type,
+        reason: [:0]const u8,
     ) void {
         var response = ReturnMessage.init(
             self.allocator,
@@ -571,9 +572,9 @@ pub const ConnectionV2 = struct {
         defer response.deinit();
 
         var returns = response.returnBuilder() catch |err| unreachable_err(err);
-        var exception_builder = returns.exception() catch |err| unreachable_err(err);
-        exception_builder.reason(exception.reason() catch "exception") catch |err| unreachable_err(err);
-        exception_builder.type(exception.type());
+        var exception = returns.exception() catch |err| unreachable_err(err);
+        exception.reason(reason) catch |err| unreachable_err(err);
+        exception.type(kind);
 
         self.finishAnswer(answer, &response);
     }
@@ -612,7 +613,11 @@ pub const ConnectionV2 = struct {
             },
             .exception => {
                 const exception = (returns.exception() catch |err| unreachable_err(err)).?;
-                self.completeAnswerWithException(answer, exception);
+                self.completeAnswerWithException(
+                    answer,
+                    exception.type(),
+                    exception.reason() catch "exception",
+                );
             },
             else => @panic("TODO: promised answer returned takeFromOtherQuestion/canceled"),
         }
@@ -881,6 +886,7 @@ pub const Answer = struct {
 
     fn zero_init(self: *Answer) void {
         self.id = 0;
+        self.send_to_caller = true;
         self.pending_calls = .{};
         self.call_segments = capnp.Segments{ .items = &_empty_byte_slice };
         self.return_segments = capnp.Segments{ .items = &_empty_byte_slice };
@@ -926,13 +932,15 @@ pub const Answer = struct {
             },
             .exception => {
                 const exception = (returns.exception() catch |err| unreachable_err(err)) orelse return;
+                const kind = exception.type();
+                const reason = exception.reason() catch "exception";
 
                 while (self.pending_calls.popFirst()) |node| {
                     const pending: *PendingCall = @fieldParentPtr("node", node);
                     defer pending.deinit(conn.allocator);
 
                     const pending_answer = conn.answers.getPtr(pending.answer_id) orelse @panic("BUG: pending answer released but pending call is alive");
-                    conn.completeAnswerWithException(pending_answer, exception);
+                    conn.completeAnswerWithException(pending_answer, kind, reason);
                 }
             },
             else => @panic("TODO: pending calls on takeFromOtherQuestion/canceled"),

@@ -122,7 +122,7 @@ pub const Pair = struct {
     /// Send a `Bootstrap` and return immediately. The capability id is filled
     /// in after a later `pump`.
     pub fn startBootstrap(self: *Pair) !*Bootstrap {
-        self.bootstrap_state = .{};
+        self.bootstrap_state = .{ .allocator = self.arena() };
         const id = try self.client.bootstrap(&self.bootstrap_state, onBootstrapReturn);
         self.bootstrap_state.question_id = id;
         return &self.bootstrap_state;
@@ -181,22 +181,38 @@ pub const CallSpec = struct {
 };
 
 pub const Bootstrap = struct {
+    allocator: std.mem.Allocator = undefined,
     question_id: QuestionId = 0,
     done: bool = false,
     cap: u32 = 0,
+    exception: ?[]const u8 = null,
+
+    pub fn expectException(self: *const Bootstrap, reason_contains: []const u8) !void {
+        const reason = self.exception orelse return error.ExpectedException;
+        try std.testing.expect(std.mem.indexOf(u8, reason, reason_contains) != null);
+    }
 };
 
 fn onBootstrapReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) void {
     const state: *Bootstrap = @ptrCast(@alignCast(context.?));
+    defer state.done = true;
 
-    const payload = (returns.results() catch @panic("bootstrap answer has no payload")) orelse
-        @panic("bootstrap answer has no payload");
-    const cap_table = payload.capTable() catch @panic("bootstrap answer has no cap table");
-    const descriptor = cap_table.get(0);
-
-    state.cap = descriptor.senderHosted() orelse
-        @panic("bootstrap capability is not senderHosted");
-    state.done = true;
+    switch (returns.which()) {
+        .results => {
+            const payload = (returns.results() catch @panic("bootstrap answer has no payload")) orelse
+                @panic("bootstrap answer has no payload");
+            const cap_table = payload.capTable() catch @panic("bootstrap answer has no cap table");
+            const descriptor = cap_table.get(0);
+            state.cap = descriptor.senderHosted() orelse
+                @panic("bootstrap capability is not senderHosted");
+        },
+        .exception => {
+            const exception = (returns.exception() catch return) orelse return;
+            const reason = exception.reason() catch return;
+            state.exception = state.allocator.dupe(u8, reason) catch @panic("OOM");
+        },
+        else => {},
+    }
 }
 
 pub const CapDesc = struct {
