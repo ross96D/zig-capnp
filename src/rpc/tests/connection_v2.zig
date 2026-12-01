@@ -270,11 +270,7 @@ test "an unknown message type is answered with unimplemented" {
     try testing.expectEqual(rpc.Message.Tag.unimplemented, reply.which());
 }
 
-test "a returned capability stays callable after the call finishes" {
-    // // TODO: requires the import lifecycle (record senderHosted imports,
-    // // retention-aware Finish/releaseResultCaps, and Release). Deferred.
-    // if (true) return error.SkipZigTest;
-
+test "a returned capability stays callable until released" {
     const pair = try h.Pair.init(testing.allocator);
     defer pair.deinit();
 
@@ -288,6 +284,7 @@ test "a returned capability stays callable after the call finishes" {
         .target = .{ .imported_cap = bootstrap.cap },
         .interface_id = h.echo_id,
         .method_id = 2,
+        .release_caps = false,
     }, "");
     try pair.pump();
 
@@ -296,11 +293,22 @@ test "a returned capability stays callable after the call finishes" {
 
     // The call is finished and the caller still holds the capability, so it
     // must remain callable.
-    const echoed = try pair.callText(.{
+    const before = try pair.callText(.{
         .target = .{ .imported_cap = cap.id },
         .interface_id = h.echo_id_2,
     }, "still alive");
     try pair.pump();
+    try before.expectText("still alive");
 
-    try echoed.expectText("still alive");
+    // Drop the caller's reference: the callee must release the export.
+    try pair.releaseCapability(cap.id, 1);
+    try pair.pump();
+
+    // With the export gone, the next call fails.
+    const after = try pair.callText(.{
+        .target = .{ .imported_cap = cap.id },
+        .interface_id = h.echo_id_2,
+    }, "after release");
+    try pair.pump();
+    try after.expectException("unknown capability");
 }

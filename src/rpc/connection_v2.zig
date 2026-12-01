@@ -122,7 +122,7 @@ pub const ConnectionV2 = struct {
     pub fn bootstrap(
         self: *ConnectionV2,
         context: ?*anyopaque,
-        on_return: fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
+        on_return: OnReturnFn,
     ) !QuestionId {
         const buffer_size = wire.bootstrap_size + capnp.SegmentStore.single_segment_additional_data;
         var buffer: [buffer_size]u8 = undefined;
@@ -150,20 +150,11 @@ pub const ConnectionV2 = struct {
         return question.id;
     }
 
-    // pub fn beginCall(self: *ConnectionV2, interface_id: u64, method_id: u16) *Question {}
-
-    // pub fn makePromisedCall(
-    //     self: *ConnectionV2,
-    //     question_id: u32,
-    //     context: ?*anyopaque,
-    //     on_return: fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
-    // ) void {}
-
     pub fn makeCall(
         self: *ConnectionV2,
         calld: CallD,
         context: ?*anyopaque,
-        on_return: fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
+        on_return: OnReturnFn,
     ) !*Question {
         var store = try capnp.SegmentStore.init(self.allocator, message_initial_segment_bytes);
         defer store.deinit();
@@ -293,7 +284,7 @@ pub const ConnectionV2 = struct {
     fn newQuestion(
         self: *ConnectionV2,
         context: ?*anyopaque,
-        on_return: fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
+        on_return: OnReturnFn,
     ) !*Question {
         const id = try self.questions.add(self.allocator, .{
             .id = 0,
@@ -386,13 +377,16 @@ pub const ConnectionV2 = struct {
 
                 if (self.questions.get(anwser_id)) |question| {
                     std.log.scoped(.capnp_rpc).debug("{s}: return on existing question id {}", .{ self.log_ctx, anwser_id });
-                    question.on_return(question.context, effective);
+                    var release_result_caps: bool = true;
+                    question.on_return(question.context, effective, &release_result_caps);
                     question.deinit(self, returns.releaseParamCaps());
 
-                    const buffer_size = capnp.SegmentStore.single_segment_additional_data + wire.finish_size;
+                    const buffer_size = wire.finish_size + capnp.SegmentStore.single_segment_additional_data;
                     var buffer: [buffer_size]u8 = undefined;
                     var fixed = std.heap.FixedBufferAllocator.init(&buffer);
-                    const finish_message = wire.finishMessage(&fixed, question.id, true);
+                    const finish_message = wire.finishMessage(&fixed, question.id, release_result_caps);
+
+                    std.log.scoped(.capnp_rpc).debug("{s}: send finit to question id {} with {}", .{ self.log_ctx, anwser_id, release_result_caps });
                     try self.send(finish_message);
                 } else {
                     std.log.scoped(.capnp_rpc).debug("{s}: return question id {} but question was not found", .{ self.log_ctx, anwser_id });
@@ -693,7 +687,7 @@ fn bounceParamsCb(context: ?*anyopaque, _: ConnectionContext, payload: *rpc.Payl
     // capabilities.
 }
 
-fn onBouncedReturn(_: ?*anyopaque, returns: *const rpc.Return.Reader) void {
+fn onBouncedReturn(_: ?*anyopaque, returns: *const rpc.Return.Reader, _: *bool) void {
     std.debug.assert(returns.resultsSentElsewhere() != null);
 }
 
@@ -801,6 +795,12 @@ pub const CallContext = struct {
     }
 };
 
+pub const OnReturnFn = *const fn (
+    context: ?*anyopaque,
+    returns: *const rpc.Return.Reader,
+    release_caps: *bool,
+) void;
+
 pub const DispatchFn = *const fn (
     context: ?*anyopaque,
     method_id: u16,
@@ -849,7 +849,7 @@ pub const ImportedCapability = struct {
 pub const Question = struct {
     id: QuestionId,
     context: ?*anyopaque,
-    on_return: *const fn (context: ?*anyopaque, returns: *const rpc.Return.Reader) void,
+    on_return: OnReturnFn,
 
     internal_reference_capabilities: std.ArrayList(u32) = .empty,
 

@@ -6,6 +6,7 @@
 //! inspect after the message frame has been released.
 const std = @import("std");
 
+const capnp = @import("capnp");
 const rpc = @import("../generated/rpc.zig");
 const connection = @import("../connection_v2.zig");
 const transport = @import("../transports/transport.zig");
@@ -98,6 +99,24 @@ pub const Pair = struct {
         return count;
     }
 
+    /// Send a `Release` from the client for `id`. This is what the caller does
+    /// when it drops one reference to an imported capability.
+    pub fn releaseCapability(self: *Pair, id: u32, count: u32) !void {
+        var store = try capnp.SegmentStore.init(self.gpa, 128);
+        defer store.deinit();
+
+        var root = try store.rootStruct(
+            rpc.Message.Builder,
+            rpc.Message.Reader,
+            rpc.Message.builder_trait,
+        );
+        var release = try root.release();
+        release.id(id);
+        release.referenceCount(count);
+
+        try self.pipe.endpoint(.b).send(store.asSegements());
+    }
+
     /// Move messages in both directions until neither side makes progress.
     pub fn pump(self: *Pair) !void {
         var rounds: usize = 0;
@@ -157,7 +176,7 @@ pub const Pair = struct {
         fill: *const fn (?*anyopaque, ConnectionContext, *rpc.Payload.Builder) void,
     ) !*Outcome {
         const outcome = try self.arena().create(Outcome);
-        outcome.* = .{ .allocator = self.arena(), .question_id = 0 };
+        outcome.* = .{ .allocator = self.arena(), .question_id = 0, .release_caps = spec.release_caps };
 
         const calld = connection.CallD{
             .interface_id = spec.interface_id,
@@ -178,6 +197,7 @@ pub const CallSpec = struct {
     interface_id: u64,
     method_id: u16 = 0,
     send_results_to: rpc.Call.sendResultsTo.Tag = .caller,
+    release_caps: bool = true,
 };
 
 pub const Bootstrap = struct {
@@ -208,7 +228,7 @@ fn failExpectation(comptime format: []const u8, args: anytype) error{Expectation
     return error.ExpectationFailed;
 }
 
-fn onBootstrapReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) void {
+fn onBootstrapReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader, _: *bool) void {
     const state: *Bootstrap = @ptrCast(@alignCast(context.?));
     defer state.done = true;
 
@@ -240,6 +260,8 @@ pub const CapDesc = struct {
 pub const Outcome = struct {
     allocator: std.mem.Allocator,
     question_id: QuestionId,
+    release_caps: bool,
+
     done: bool = false,
     exception: ?[]const u8 = null,
     text: ?[]const u8 = null,
@@ -336,9 +358,10 @@ pub const Outcome = struct {
 
 const Expectation = enum { text, exception };
 
-fn onOutcomeReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader) void {
+fn onOutcomeReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader, release_caps: *bool) void {
     const outcome: *Outcome = @ptrCast(@alignCast(context.?));
     defer outcome.done = true;
+    release_caps.* = outcome.release_caps;
 
     switch (returns.which()) {
         .exception => {
