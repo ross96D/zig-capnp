@@ -412,8 +412,11 @@ pub const ConnectionV2 = struct {
                 _ = self.answers.remove(answer_id);
             },
             // ------------- Level 1 features -------------
-            .resolve,
-            .release,
+            .resolve => {},
+            .release => {
+                const release = (try message.release()).?;
+                self.unrefExport(release.id(), release.referenceCount());
+            },
             .disembargo,
             // ------------- Level 2 features -------------
             .obsoleteSave,
@@ -665,8 +668,8 @@ pub const ConnectionV2 = struct {
 
     fn unrefExport(self: *ConnectionV2, export_id: u32, count: u32) void {
         if (self.exports.get(export_id)) |expo| {
-            expo.ref_count -= count;
-            if (expo.ref_count <= 0) {
+            expo.ref_count = expo.ref_count -| count;
+            if (expo.ref_count == 0) {
                 _ = self.exports.remove(export_id);
             }
         }
