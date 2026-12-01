@@ -219,7 +219,7 @@ test "calling an unknown capability returns an exception" {
 
     try pair.pump();
 
-    try reply.expectException("Unknown capability");
+    try reply.expectException("unknown capability");
 }
 
 test "pipelined call on an unknown question returns an exception" {

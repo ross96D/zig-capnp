@@ -197,6 +197,28 @@ pub const ConnectionV2 = struct {
         };
     }
 
+    fn sendUnimplemented(self: *ConnectionV2, original: capnp.Segments) !void {
+        const size = original.serializedSize() + 16;
+        var store = try capnp.SegmentStore.init(self.allocator, size);
+        defer store.deinit();
+
+        var reply = try store.rootStruct(
+            rpc.Message.Builder,
+            rpc.Message.Reader,
+            rpc.Message.builder_trait,
+        );
+        _ = try reply.unimplemented();
+
+        var slot_ctx = reply.builder.context;
+        // set the offset to the pointer
+        slot_ctx.offset_words += reply.builder.data_words;
+        var slot = try capnp.AnyPointerBuilder.fromContext(slot_ctx);
+        const source = try capnp.AnyPointerReader.fromContext(original.root());
+        try slot.copyFrom(source);
+
+        try self.send(store.asSegements());
+    }
+
     fn getOrCreateAnswer(self: *ConnectionV2, answer_id: AnswerId) !*Answer {
         const entry = try self.answers.getOrPut(self.allocator, answer_id);
         if (!entry.found_existing) {
@@ -216,7 +238,7 @@ pub const ConnectionV2 = struct {
 
     fn dispatchExportedCap(self: *ConnectionV2, export_id: ExportId, answer: *Answer) void {
         const exported = self.exports.get(export_id) orelse {
-            std.debug.panic("TODO: send exception Unknown capability 0x{x}", .{export_id});
+            return self.completeAnswerWithException(answer, .failed, "unknown capability");
         };
         self.dispatchLocalCapabilityCall(&exported.local, answer);
     }
@@ -396,44 +418,19 @@ pub const ConnectionV2 = struct {
                 _ = self.answers.remove(answer_id);
             },
             // ------------- Level 1 features -------------
-            .resolve => {
-                const resolve = (try message.resolve()).?;
-                _ = resolve;
-            },
-            .release => {
-                const release = (try message.release()).?;
-                _ = release;
-            },
-            .disembargo => {
-                const disembargo = (try message.disembargo()).?;
-                _ = disembargo;
-            },
+            .resolve,
+            .release,
+            .disembargo,
             // ------------- Level 2 features -------------
-            .obsoleteSave => {
-                const obsoleteSave = (try message.obsoleteSave()).?;
-                _ = obsoleteSave;
-                // TODO send unsupported
-            },
-            .obsoleteDelete => {
-                const obsoleteDelete = (try message.obsoleteDelete()).?;
-                _ = obsoleteDelete;
-                // TODO send unsupported
-            },
+            .obsoleteSave,
+            .obsoleteDelete,
             // ------------- Level 3 features -------------
-            .provide => {
-                const provide = (try message.provide()).?;
-                _ = provide;
-            },
-            .accept => {
-                const accept = (try message.accept()).?;
-                _ = accept;
-            },
+            .provide,
+            .accept,
             // ------------- Level 4 features -------------
-            .join => {
-                const join = (try message.join()).?;
-                _ = join;
-            },
-            else => @panic("TODO: send unsupported"),
+            .join,
+            => try self.sendUnimplemented(segments),
+            else => try self.sendUnimplemented(segments),
         }
     }
 
@@ -584,7 +581,10 @@ pub const ConnectionV2 = struct {
         answer_id: AnswerId,
         promise: *const rpc.PromisedAnswer.Reader,
     ) !void {
-        const promised_answer = try self.getOrCreateAnswer(promise.questionId());
+        const promised_answer = self.answers.getPtr(promise.questionId()) orelse {
+            const answer = self.answers.getPtr(answer_id).?;
+            return self.completeAnswerWithException(answer, .failed, "question not found");
+        };
 
         // promised answer is recieved but not yet processed.
         if (promised_answer.return_segments.items.len == 0) {
