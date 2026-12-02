@@ -1139,6 +1139,7 @@ pub fn ReaderCreatorTrait(T: type) type {
         /// Used when the context already points at the struct content rather than
         /// at a pointer word, e.g. for inline-composite list elements.
         from_struct_reader: ?fn (StructReader) T = null,
+        comptime type: type = T,
     };
 }
 
@@ -1170,6 +1171,30 @@ pub fn AssertIsBuilderCreatorTrait(comptime trait: anytype) Tuple {
     return .{ .reader = trait.Reader, .builder = trait.Builder };
 }
 
+pub fn AssertIsReaderCreatorTrait(comptime trait: anytype) type {
+    const Type = @TypeOf(trait);
+    const name = @typeName(Type);
+    const info = @typeInfo(Type);
+    const message = "Type " ++ name ++ " != ReaderCreatorTrait";
+    if (info != .@"struct") @compileError(message);
+    const strct = info.@"struct";
+
+    const expected_strct = @typeInfo(@TypeOf(AnyPointerReader.creator_trait)).@"struct";
+    const expected_field_names = expected_strct.field_names;
+
+    if (expected_field_names.len != strct.field_names.len) {
+        @compileError(message);
+    }
+
+    for (expected_field_names, 0..) |expected, i| {
+        if (!std.mem.eql(u8, expected, strct.field_names[i])) {
+            @compileError(message ++ "\n  field name expected " ++ expected ++ " got: " ++ strct.field_names[i]);
+        }
+    }
+
+    return trait.type;
+}
+
 pub fn BuilderCreatorTrait(T: type, ReaderT: type) type {
     return struct {
         from_null: fn (BuildContext) T,
@@ -1181,8 +1206,8 @@ pub fn BuilderCreatorTrait(T: type, ReaderT: type) type {
         // The offset is unnecessary.
         ptr: Ptr = Ptr.of_u64(0),
 
-        Reader: type = ReaderT,
-        Builder: type = T,
+        comptime Reader: type = ReaderT,
+        comptime Builder: type = T,
         reader_trait: ReaderCreatorTrait(ReaderT),
     };
 }

@@ -9,6 +9,7 @@ const wire = @import("wire.zig");
 const Transport = @import("transports/mod.zig").Transport;
 const MessageParts = @import("wire.zig").MessageParts;
 const SlotMap = @import("slot_map.zig").SlotMap;
+pub const Utils = @import("utils.zig");
 
 pub const Side = twoparty.Side;
 
@@ -1161,4 +1162,5 @@ test "compiles" {
 
 test {
     _ = @import("tests/connection_v2.zig");
+    _ = @import("utils.zig");
 }
