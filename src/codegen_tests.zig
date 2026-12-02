@@ -358,7 +358,7 @@ const TypedValue = struct {
         _: *anyopaque,
         _: interfaces.Calculator.Value.EvalParams.Reader,
         results: interfaces.Calculator.Value.EvalResults.Builder,
-        _: capnp_rpc.Call,
+        _: *capnp_rpc.CallContext,
     ) anyerror!void {
         results.value(42);
     }
@@ -369,10 +369,10 @@ const TypedCalculator = struct {
         context: *anyopaque,
         _: interfaces.Calculator.AddParams.Reader,
         results: interfaces.Calculator.AddResults.Builder,
-        call: capnp_rpc.Call,
+        call: *capnp_rpc.CallContext,
     ) anyerror!void {
         const value: *interfaces.Calculator.Value.Server = @ptrCast(@alignCast(context));
-        const index = try call.addLocalResultCapability(value.localCapability());
+        const index = try interfaces.Calculator.Server.addLocalResultCapability(call, value.localCapability());
         const sum = try results.sum();
         sum.capability(index);
     }
@@ -381,7 +381,7 @@ const TypedCalculator = struct {
         _: *anyopaque,
         _: interfaces.Calculator.ResetParams.Reader,
         _: interfaces.Calculator.ResetResults.Builder,
-        _: capnp_rpc.Call,
+        _: *capnp_rpc.CallContext,
     ) anyerror!void {}
 };
 

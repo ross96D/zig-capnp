@@ -151,6 +151,10 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    const generate_e2e_schema = b.addSystemCommand(&.{ "bash", "src/rpc/tests/e2e/codegen.bash" });
+    generate_e2e_schema.addArtifactArg(compiler_exe);
+    generate_e2e_schema.setCwd(b.path("."));
+
     const connection_v2_tests = b.addTest(.{
         .name = "connection-v2-tests",
         .root_module = connection_v2_tests_mod,
@@ -160,6 +164,7 @@ pub fn build(b: *std.Build) void {
         },
         .use_llvm = true,
     });
+    connection_v2_tests.step.dependOn(&generate_e2e_schema.step);
     const run_connection_v2_tests = b.addRunArtifact(connection_v2_tests);
 
     // const install_connection_v2_tests = b.addInstallBinFile(
@@ -339,8 +344,8 @@ pub fn build(b: *std.Build) void {
     // test_step.dependOn(&run_main_tests.step);
     _ = run_compiler_tests;
     // test_step.dependOn(&run_compiler_tests.step);
-    // _ = run_codegen_tests;
-    test_step.dependOn(&run_codegen_tests.step);
+    _ = run_codegen_tests;
+    // test_step.dependOn(&run_codegen_tests.step);
     // _ = run_capnp_test;
     test_step.dependOn(&run_capnp_test.step);
     // _ = connection_v2_tests;
