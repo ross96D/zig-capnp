@@ -241,12 +241,8 @@ pub const ConnectionV2 = struct {
             .none => @panic("TODO: how to handle this?"),
             // the author of the answer is the current vat
             // so this capability is in our exports
-            .senderHosted => self.dispatchExportedCap(descriptor.senderHosted().?, answer),
-            // The capability is hosted by the peer, so the call must travel
-            // back to it. Forward it as a tail call so the results are produced
-            // in the caller's vat and never pass back through us.
-            .receiverHosted => {
-                const import_id = descriptor.receiverHosted().?;
+            .senderHosted => {
+                const import_id = descriptor.senderHosted().?;
 
                 const msg = answer.call_segments.rootStruct(
                     rpc.Message.Reader,
@@ -277,6 +273,10 @@ pub const ConnectionV2 = struct {
                 returns.takeFromOtherQuestion(bounce_question.id);
                 self.completeAnswer(answer, response.segments()) catch |err| unreachable_err(err);
             },
+            // The capability is hosted by the peer, so the call must travel
+            // back to it. Forward it as a tail call so the results are produced
+            // in the caller's vat and never pass back through us.
+            .receiverHosted => self.dispatchExportedCap(descriptor.receiverHosted().?, answer),
             else => @panic("TODO"),
         }
     }
@@ -341,7 +341,7 @@ pub const ConnectionV2 = struct {
 
                 var cap_table = try results.capTable();
                 try cap_table.init(1);
-                cap_table.set(0).senderHosted(self.bootstrap_cap_id);
+                cap_table.set(0).receiverHosted(self.bootstrap_cap_id);
 
                 std.log.scoped(.capnp_rpc).debug(
                     "{s}: bootstrap response with cap_id {} to question_id {}",

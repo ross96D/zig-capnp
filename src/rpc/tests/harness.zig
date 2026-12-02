@@ -99,6 +99,16 @@ pub const Pair = struct {
         return count;
     }
 
+    /// Drop one reference to an imported capability. This must originate from
+    /// the connection's import bookkeeping, not from a hand-built message.
+    pub fn releaseImport(self: *Pair, id: u32, count: u32) !void {
+        if (@hasDecl(ConnectionV2, "releaseImport")) {
+            self.client.releaseImport(id, count);
+        } else {
+            return error.MissingReleaseImportApi;
+        }
+    }
+
     /// Send a `Release` from the client for `id`. This is what the caller does
     /// when it drops one reference to an imported capability.
     pub fn releaseCapability(self: *Pair, id: u32, count: u32) !void {
@@ -238,8 +248,8 @@ fn onBootstrapReturn(context: ?*anyopaque, returns: *const rpc.Return.Reader, _:
                 @panic("bootstrap answer has no payload");
             const cap_table = payload.capTable() catch @panic("bootstrap answer has no cap table");
             const descriptor = cap_table.get(0);
-            state.cap = descriptor.senderHosted() orelse
-                @panic("bootstrap capability is not senderHosted");
+            state.cap = descriptor.receiverHosted() orelse
+                @panic("bootstrap capability is not receiverHosted");
         },
         .exception => {
             const exception = (returns.exception() catch return) orelse return;

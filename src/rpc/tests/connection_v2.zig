@@ -312,3 +312,45 @@ test "a returned capability stays callable until released" {
     try pair.pump();
     try after.expectException("unknown capability");
 }
+
+test "releasing an import sends Release and drops the export" {
+    const pair = try h.Pair.init(testing.allocator);
+    defer pair.deinit();
+
+    var provider = fixtures.Provider{};
+    provider.init();
+    try pair.server.setBootstrap(provider.capability());
+    const bootstrap = try pair.bootstrap();
+
+    // Receive a server-hosted capability and keep it.
+    const reply = try pair.callText(.{
+        .target = .{ .imported_cap = bootstrap.cap },
+        .interface_id = h.echo_id,
+        .method_id = 2,
+        .release_caps = false,
+    }, "");
+    try pair.pump();
+
+    const cap = reply.cap(0);
+    try testing.expectEqual(rpc.CapDescriptor.Tag.senderHosted, cap.tag);
+
+    // Prove it is live before releasing.
+    const before = try pair.callText(.{
+        .target = .{ .imported_cap = cap.id },
+        .interface_id = h.echo_id_2,
+    }, "still alive");
+    try pair.pump();
+    try before.expectText("still alive");
+
+    // Drop the caller's reference through the connection's import tracking.
+    try pair.releaseImport(cap.id, 1);
+    try pair.pump();
+
+    // The export is gone, so the next call fails.
+    const after = try pair.callText(.{
+        .target = .{ .imported_cap = cap.id },
+        .interface_id = h.echo_id_2,
+    }, "after release");
+    try pair.pump();
+    try after.expectException("unknown capability");
+}
